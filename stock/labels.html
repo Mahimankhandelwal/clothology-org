@@ -248,6 +248,7 @@
   // ---------- the list of lines
   function maxQty() { return (S.getMaster() && S.getMaster().maxQty) || 500; }
   function addLine(code, qty) {
+    if (!S.getMaster()) return 'The product list has not loaded from the sheet yet. Finish the step in the red box at the top of the page first.';
     var p = S.findProduct(code);
     if (!p) return 'No product with the code ' + code;
     qty = parseInt(qty, 10);
@@ -314,6 +315,7 @@
       S.post({ action: 'reserve', sku: ln.p.sku, qty: ln.qty, type: common.type, supplier: common.supplier, buyDate: common.buyDate,
                location: common.location, receiveNow: common.receiveNow, by: common.by, reqId: ln.reqId }, 90000)
         .then(function (r) {
+          if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); window.scrollTo(0, 0); finish('Type the team code in the red box at the top, then press Make labels again.'); return; }
           if (!r || !r.ok) { finish((r && r.message) || 'The sheet did not accept ' + ln.p.sku + '.'); return; }
           state.lines.shift(); state.made.push(r); done += r.packets.length;
           note('makeMsg', 'ok', 'Making labels... ' + done + ' ready'); drawLines(); drawLabels(); next();
@@ -459,7 +461,7 @@
   if (!S.apiUrl()) banner('This page is not linked to the Google Sheet yet, so labels cannot be made.');
   else S.loadMaster().then(function (r) {
     if (r && r.ok) { banner(''); fillLists(); }
-    else if (r && r.error === 'BAD_TEAM_CODE') banner(r.message);
+    else if (r && r.error === 'BAD_TEAM_CODE') S.askTeamCode($('banner'));
     else banner('The Google Sheet is not answering. Reload the page in a minute.');
   }).catch(function () { if (!S.getMaster()) banner('No internet. Labels can only be made when the Google Sheet can be reached.'); });
 

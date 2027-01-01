@@ -280,7 +280,7 @@
     S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, by: item.by, id: item.id })
       .then(function (r) {
         if (!r || !r.ok) {
-          if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); state.sending = false; $('net').textContent = 'Blocked'; return; }
+          if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); state.sending = false; $('net').textContent = 'Team code needed'; return; }
           state.queue.shift(); saveQueue();
           mark(item.id, 'warn', (r && r.message) || 'Not saved');
           showResult('warn', 'NOT SAVED', item.sku || 'Packet ' + item.packet, '', (r && r.message) || 'The sheet refused this scan.');
@@ -501,7 +501,7 @@
   else {
     S.loadMaster().then(function (r) {
       if (r && r.ok) { $('net').textContent = 'Linked to sheet'; drawLocations(); pump(); }
-      else if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); $('net').textContent = 'Blocked'; }
+      else if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); $('net').textContent = 'Team code needed'; }
       else $('net').textContent = 'Sheet not answering';
     }).catch(function () { $('net').textContent = 'No internet'; });
   }

@@ -94,6 +94,30 @@ var Stock = (function () {
     return { packet: f[1], code: f[2], design: f[2].replace(/-S$/, ''), single: single, colour: f[3], collection: f[4], supplier: f[5], buyDate: dateFromCode(f[6]) };
   }
 
+  /* ---------- a device the sheet does not know yet ----------
+     Shows a box where the person types the team code once. It is kept on this device only. */
+  function askTeamCode(box) {
+    var had = !!get(LS.key);
+    box.textContent = ''; box.className = 'banner show';
+    var p = document.createElement('div');
+    p.textContent = had ? 'The team code saved on this phone or computer is not right. Type it again.'
+                        : 'This phone or computer is not allowed yet. Type the team code once to start.';
+    var form = document.createElement('form'); form.autocomplete = 'off'; form.style.cssText = 'display:flex;gap:8px;margin-top:10px';
+    var inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = 'Team code'; inp.setAttribute('aria-label', 'Team code');
+    inp.setAttribute('autocapitalize', 'characters'); inp.setAttribute('autocorrect', 'off'); inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.style.cssText = 'flex:1;min-width:0;font-size:17px;padding:10px 12px;border-radius:10px;border:1px solid #d9a9a4;background:#fff;color:#16202e;text-transform:uppercase';
+    var btn = document.createElement('button'); btn.type = 'submit'; btn.textContent = 'Save';
+    btn.style.cssText = 'font-size:16px;font-weight:700;padding:10px 18px;border-radius:10px;border:0;background:#b3261e;color:#fff';
+    form.appendChild(inp); form.appendChild(btn);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = inp.value.replace(/\s+/g, '').toUpperCase();
+      if (!v) return;
+      set(LS.key, v); location.reload();
+    });
+    box.appendChild(p); box.appendChild(form);
+  }
+
   /* ---------- master data (products, suppliers, locations), kept on the device for quick use ---------- */
   var master = readJSON(LS.master, null);
   function loadMaster() {
@@ -133,5 +157,5 @@ var Stock = (function () {
   return { LS: LS, get: get, set: set, readJSON: readJSON, apiUrl: apiUrl, post: post,
            checkDigit: checkDigit, validPacket: validPacket, dateCode: dateCode, dateFromCode: dateFromCode, niceDate: niceDate,
            shortCollection: shortCollection, labelCode: labelCode, designCode: designCode, encode: encode, decode: decode,
-           loadMaster: loadMaster, getMaster: getMaster, supplierName: supplierName, findProduct: findProduct, searchProducts: searchProducts };
+           askTeamCode: askTeamCode, loadMaster: loadMaster, getMaster: getMaster, supplierName: supplierName, findProduct: findProduct, searchProducts: searchProducts };
 })();
