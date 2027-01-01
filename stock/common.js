@@ -4,7 +4,8 @@ var Stock = (function () {
 
   // The Google Sheet connector address. Filled in when the page is set up.
   var BAKED_API = 'https://script.google.com/macros/s/AKfycbym6dBOdWs_eefz0_HR9hACxgQkRYn2gwJ_L7OXbfakrxNiNqJA1ttj0hrDaX7nzALpGw/exec';
-  var PREFIX = 'CL1';
+  var PREFIX = 'CL1', BPREFIX = 'CB1';     // packet label, sealed bundle label
+  var startBatch = '';                     // a batch or bundle number carried in the link, for the label page
   var LS = { api: 'stock.api', key: 'stock.key', name: 'stock.name', master: 'stock.master' };
 
   function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -15,7 +16,8 @@ var Stock = (function () {
   function readHash() {
     var h = location.hash.replace(/^#/, '');
     if (!h) return false;
-    var p = new URLSearchParams(h), api = p.get('api'), k = p.get('k'), changed = false;
+    var p = new URLSearchParams(h), api = p.get('api'), k = p.get('k'), bt = p.get('batch'), changed = false;
+    if (bt && /^B?\d{7,10}$/i.test(bt)) startBatch = bt.toUpperCase();
     if (api && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(api)) { set(LS.api, api); changed = true; }
     if (k) { set(LS.key, k); changed = true; }
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
@@ -23,7 +25,13 @@ var Stock = (function () {
   }
   readHash();
   // the team link opened while the page is already open: take the new settings and start again
-  window.addEventListener('hashchange', function () { if (readHash()) location.reload(); });
+  window.addEventListener('hashchange', function () {
+    var before = startBatch; startBatch = '';
+    if (readHash()) { location.reload(); return; }
+    // a batch link opened while the label page is already open: hand the number to the page
+    if (startBatch) { try { window.dispatchEvent(new CustomEvent('stockbatch', { detail: startBatch })); } catch (e) {} }
+    else startBatch = before;
+  });
 
   function apiUrl() {
     if (/^https:\/\/script\.google\.com\/macros\/s\//.test(BAKED_API)) return BAKED_API;
@@ -55,6 +63,8 @@ var Stock = (function () {
     return String((10 - (sum % 10)) % 10);
   }
   function validPacket(p) { return /^\d{7,10}$/.test(p) && checkDigit(p.slice(0, -1)) === p.slice(-1); }
+  // a bundle number is 8 digits and starts with 9; a packet number is 7 digits
+  function validBundle(p) { return /^9\d{7}$/.test(p) && checkDigit(p.slice(0, -1)) === p.slice(-1); }
   var DAY0 = Date.UTC(2020, 0, 1);
   function dateCode(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
@@ -87,11 +97,17 @@ var Stock = (function () {
   function encode(o) {
     return [PREFIX, o.packet, field(labelCode(o.sku).text), field(o.colour), field(shortCollection(o.collection)), field(o.supplier), dateCode(o.buyDate)].join('|');
   }
+  // A sealed bundle label: CB1|bundle no|design code|colour|collection|supplier code|buy date code|pieces
+  function encodeBundle(o) {
+    return [BPREFIX, o.bundle, field(labelCode(o.sku).text), field(o.colour), field(shortCollection(o.collection)), field(o.supplier), dateCode(o.buyDate), String(o.qty)].join('|');
+  }
   function decode(text) {
-    var f = String(text || '').trim().split('|');
-    if (f[0] !== PREFIX || f.length < 7 || !validPacket(f[1])) return null;
+    var f = String(text || '').trim().split('|'), bundle = f[0] === BPREFIX;
+    if (bundle) { if (f.length < 8 || !validBundle(f[1]) || !(parseInt(f[7], 10) >= 2)) return null; }
+    else if (f[0] !== PREFIX || f.length < 7 || !validPacket(f[1])) return null;
     var single = /-S$/.test(f[2]);
-    return { packet: f[1], code: f[2], design: f[2].replace(/-S$/, ''), single: single, colour: f[3], collection: f[4], supplier: f[5], buyDate: dateFromCode(f[6]) };
+    return { packet: f[1], bundle: bundle, qty: bundle ? parseInt(f[7], 10) : 1, code: f[2], design: f[2].replace(/-S$/, ''), single: single,
+             colour: f[3], collection: f[4], supplier: f[5], buyDate: dateFromCode(f[6]) };
   }
 
   /* ---------- a device the sheet does not know yet ----------
@@ -154,8 +170,8 @@ var Stock = (function () {
     return exact.concat(starts, has).slice(0, limit || 8).map(productObj);
   }
 
-  return { LS: LS, get: get, set: set, readJSON: readJSON, apiUrl: apiUrl, post: post,
-           checkDigit: checkDigit, validPacket: validPacket, dateCode: dateCode, dateFromCode: dateFromCode, niceDate: niceDate,
+  return { LS: LS, get: get, set: set, readJSON: readJSON, apiUrl: apiUrl, post: post, startBatch: startBatch,
+           checkDigit: checkDigit, validPacket: validPacket, validBundle: validBundle, encodeBundle: encodeBundle, dateCode: dateCode, dateFromCode: dateFromCode, niceDate: niceDate,
            shortCollection: shortCollection, labelCode: labelCode, designCode: designCode, encode: encode, decode: decode,
            askTeamCode: askTeamCode, loadMaster: loadMaster, getMaster: getMaster, supplierName: supplierName, findProduct: findProduct, searchProducts: searchProducts };
 })();
