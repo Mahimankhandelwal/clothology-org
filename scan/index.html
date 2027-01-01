@@ -68,6 +68,12 @@
   ul.hist li.empty { color:var(--muted); justify-content:center; }
   ul.hist li.gone .c, ul.hist li.gone .m { text-decoration:line-through; color:var(--muted); }
   ul.hist .rm { flex:none; font-size:13px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:8px; padding:6px 9px; }
+  .fetchbox { margin-bottom:10px; }
+  .fetch { display:block; width:100%; font-size:15px; font-weight:700; padding:12px; border-radius:12px; border:1px solid var(--pack); background:#fff; color:var(--pack); }
+  .fetch[disabled] { opacity:.55; }
+  .fetchinfo { font-size:13px; color:var(--muted); margin:6px 2px 0; line-height:1.4; white-space:pre-line; word-break:break-word; }
+  .fetchinfo.good { color:var(--ok); font-weight:600; }
+  .fetchinfo.bad { color:var(--dup); font-weight:600; }
   .re { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:12px; overflow:hidden; }
   .re .rehead { display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px; padding:12px; border:0; background:#fff; font-size:15px; font-weight:700; color:var(--ink); text-align:left; }
   .re .rehead .n { font-weight:700; color:var(--dup); white-space:nowrap; }
@@ -160,6 +166,11 @@
     <div class="code" id="rCode"></div>
     <div class="det" id="rDet">Scan a parcel to begin.</div>
     <button type="button" class="undo" id="rUndo">Wrong scan? Remove it</button>
+  </div>
+
+  <div class="fetchbox">
+    <button type="button" class="fetch" id="fetchBtn">Fetch new labels from Drive</button>
+    <div class="fetchinfo" id="fetchInfo" aria-live="polite"></div>
   </div>
 
   <div class="re" id="reBox">
@@ -381,11 +392,11 @@
     var line2 = r.sku ? (r.sku + (r.pieces ? '  (' + r.pieces + ' pc)' : '')) : '';
     return [line1, line2].filter(Boolean).join('\n');
   }
-  function post(body) {
+  function post(body, ms) {
     var url = apiUrl();
     if (!url) return Promise.reject(new Error('NO_API'));
     var ctl = ('AbortController' in window) ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 30000);
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 30000);
     return fetch(url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
       .then(function (res) { return res.json(); })
       .finally(function () { clearTimeout(timer); });
@@ -496,6 +507,96 @@
     });
     if (re.items.length !== n) { re.total = Math.max(0, re.total - (n - re.items.length)); renderRe(); }
     return pri;
+  }
+
+  // ---------- fetch new label PDFs from the Drive folder
+  // The sheet connector hands over each new PDF, this page reads the labels (text and barcodes)
+  // and sends the parcels back to the sheet. Nothing is sent anywhere else.
+  var fetching = false, labelLibs = null;
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var el = document.createElement('script'); el.src = src; el.onload = function () { res(); };
+      el.onerror = function () { rej(new Error('The label reader did not load. Check the internet and try again.')); };
+      document.head.appendChild(el);
+    });
+  }
+  function labelTools() {
+    if (labelLibs) return labelLibs;
+    labelLibs = loadScript('pdf.min.js').then(function () { return loadScript('labels.js'); }).then(function () {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+      return initEngine().catch(function () {});
+    }).then(function () {
+      var api = window.BarcodeDetectionAPI;
+      if (!api || !api.BarcodeDetector) throw new Error('This phone cannot read label files. Use another phone or a computer.');
+      return new api.BarcodeDetector({ formats: ['code_128', 'qr_code'] });
+    });
+    labelLibs.catch(function () { labelLibs = null; });
+    return labelLibs;
+  }
+  function b64ToBuffer(b64) { var bin = atob(b64), n = bin.length, u = new Uint8Array(n); for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
+  function fetchInfo(t, cls) { var e = $('fetchInfo'); e.textContent = t; e.className = 'fetchinfo' + (cls ? ' ' + cls : ''); }
+  function fetchLabels() {
+    if (fetching || !unlocked) return;
+    fetching = true; $('fetchBtn').disabled = true; fetchInfo('Looking in the Drive folder...');
+    var det, done = { files: 0, parcels: 0, pieces: 0, dups: 0 }, failed = [], notLabel = [], notPdf = 0, found = 0;
+    function must(r) {
+      if (r && r.ok) return r;
+      if (refused(r)) throw new Error('LOCKED');
+      return null;
+    }
+    labelTools().then(function (d) { det = d; return post({ action: 'labelFiles', key: get(LS.key) }, 90000); })
+      .then(function (r) {
+        if (!must(r)) throw new Error((r && r.message) || 'The sheet did not answer. Try again.');
+        notPdf = r.notPdf || 0;
+        var files = r.files || [], i = 0; found = files.length;
+        function next() {
+          if (i >= files.length) return null;
+          var f = files[i++], tag = 'file ' + i + ' of ' + files.length + ': ' + f.name;
+          fetchInfo('Getting ' + tag);
+          return post({ action: 'labelFile', id: f.id, key: get(LS.key) }, 120000).then(function (fr) {
+            if (!must(fr)) { failed.push(f.name + ' (' + ((fr && fr.message) || 'not received') + ')'); return null; }
+            return window.LabelReader.parse(b64ToBuffer(fr.b64), f.name, det, function (pno, total) { fetchInfo('Reading ' + tag + '\npage ' + pno + ' of ' + total); })
+              .catch(function () { return { parcels: [], problems: ['could not be opened as a PDF'] }; })
+              .then(function (res) {
+                if (!res.problems.length && !res.parcels.length && res.skipped && res.skipped.length) {
+                  // not a label file at all (for example a courier handover report): note it in the sheet so it is not fetched again
+                  var why = String(res.skipped[0]).replace(/^page \d+: /, '');
+                  return post({ action: 'addLabels', id: f.id, by: get(LS.name), key: get(LS.key), parcels: [], note: why }, 60000).then(function (nr) {
+                    if (!must(nr)) { failed.push(f.name + ' (' + ((nr && nr.message) || 'not saved') + ')'); return; }
+                    notLabel.push(f.name + ' (' + why + ')');
+                  });
+                }
+                if (res.problems.length || !res.parcels.length) { failed.push(f.name + ' (' + (res.problems[0] || 'no labels found in it') + ')'); return null; }
+                fetchInfo('Saving ' + tag + '\n' + res.parcels.length + ' parcels');
+                var parcels = res.parcels.map(function (p) { return { seller: p.seller, marketplace: p.marketplace, courier: p.courier, awb: p.awb, order: p.order, alt: p.alt || '', items: p.items }; });
+                return post({ action: 'addLabels', id: f.id, by: get(LS.name), key: get(LS.key), parcels: parcels }, 120000).then(function (ar) {
+                  if (!must(ar)) { failed.push(f.name + ' (' + ((ar && ar.message) || 'not saved') + ')'); return; }
+                  done.files++; done.parcels += ar.added || 0; done.pieces += ar.pieces || 0; done.dups += ar.duplicates || 0;
+                });
+              });
+          }).then(next);
+        }
+        return next();
+      })
+      .then(function () {
+        var msg;
+        if (!found) msg = 'No new label files in the Drive folder.';
+        else msg = 'Loaded ' + done.parcels + ' parcels (' + done.pieces + ' pieces) from ' + done.files + (done.files === 1 ? ' file.' : ' files.');
+        if (done.dups) msg += '\n' + done.dups + ' labels were already in the sheet and were skipped.';
+        if (notLabel.length) msg += '\nNot a label, nothing to load: ' + notLabel.join('; ');
+        if (failed.length) msg += '\nNOT loaded, tell the owner: ' + failed.join('; ');
+        if (notPdf) msg += '\n' + notPdf + (notPdf === 1 ? ' file in the folder is not a PDF and was not read.' : ' files in the folder are not PDFs and were not read.');
+        fetchInfo(msg + '\n' + timeNow(), failed.length ? 'bad' : 'good');
+        if (done.parcels) { beep(1200, 90); loadRe(); }
+      })
+      .catch(function (e) {
+        if (e && e.message === 'LOCKED') { fetchInfo(''); return; }
+        var m = (e && e.message) || '';
+        var net = !m || /abort|fetch|network|load failed/i.test(m);
+        fetchInfo((net ? 'No internet or the sheet did not answer. ' : m + ' ') + (done.files ? 'Loaded so far: ' + done.parcels + ' parcels from ' + done.files + ' files. ' : '') + 'Tap the button again to continue.', 'bad');
+        if (done.parcels) loadRe();
+      })
+      .then(function () { fetching = false; $('fetchBtn').disabled = false; });
   }
 
   // ---------- removing a wrong scan
@@ -767,6 +868,7 @@
     if (open) loadRe();
   });
   $('reRefresh').addEventListener('click', loadRe);
+  $('fetchBtn').addEventListener('click', fetchLabels);
   $('rmNo').addEventListener('click', closeRm);
   $('rmYes').addEventListener('click', function () { var id = rmId, c = rmCode; rmId = ''; rmCode = null; closeRm(); if (id) removeScan(id); else if (c) removeByCode(c.mode, c.code); });
   $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
