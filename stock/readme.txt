@@ -1,0 +1,1 @@
+Stock IN / OUT scan page and product label page for the CLOTHOLOGY warehouse team. The scan page uses the code reader stored in /scan/ (barcode-detector.js and zxing_reader.wasm). logo.png is the black and white CLOTHOLOGY logo without tagline, for the product label.
