@@ -9,7 +9,7 @@
 <title>Dispatch & Return Scan</title>
 <style>
   :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --bg:#f3f5f8; --card:#ffffff;
-          --pack:#1f3864; --ret:#b4531a; --ok:#1c7c3c; --okbg:#d9f2e0; --dup:#b3261e; --dupbg:#fbdcd9;
+          --pack:#1f3864; --ret:#b4531a; --can:#5b2a86; --ok:#1c7c3c; --okbg:#d9f2e0; --dup:#b3261e; --dupbg:#fbdcd9;
           --warn:#8a5a00; --warnbg:#ffedb8; --wait:#44505f; --waitbg:#e4e8ee; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
@@ -21,10 +21,13 @@
   header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:.2px; }
   header .who { font-size:13px; opacity:.9; background:rgba(255,255,255,.16); border:0; color:#fff; border-radius:999px; padding:6px 12px; }
   main { max-width:560px; margin:0 auto; padding:12px; }
-  .modes { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
-  .modes button { font-size:17px; font-weight:700; padding:14px 8px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
+  .modes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-bottom:10px; }
+  .modes button { font-size:16px; font-weight:700; padding:14px 4px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
   .modes button[aria-pressed="true"][data-mode="packing"] { background:var(--pack); border-color:var(--pack); color:#fff; }
   .modes button[aria-pressed="true"][data-mode="return"] { background:var(--ret); border-color:var(--ret); color:#fff; }
+  .modes button[aria-pressed="true"][data-mode="cancel"] { background:var(--can); border-color:var(--can); color:#fff; }
+  .modehelp { display:none; font-size:14px; color:var(--can); background:#f1e9f8; border-radius:10px; padding:9px 12px; margin-bottom:10px; line-height:1.35; }
+  body.cancel .modehelp { display:block; }
   .cond { display:none; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:10px; }
   body.return .cond { display:grid; }
   .cond button { padding:10px 4px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); }
@@ -107,7 +110,9 @@
   <div class="modes" role="group" aria-label="Scan mode">
     <button type="button" data-mode="packing" aria-pressed="true">Packing</button>
     <button type="button" data-mode="return" aria-pressed="false">Return</button>
+    <button type="button" data-mode="cancel" aria-pressed="false">Cancel</button>
   </div>
+  <div class="modehelp">Cancel: after all pickups are done, scan every parcel that was packed but not picked up because the order was cancelled.</div>
 
   <div class="cond" role="group" aria-label="Condition of the returned piece">
     <button type="button" data-cond="Good" aria-pressed="true">Good</button>
@@ -189,8 +194,13 @@
     return get(LS.api);
   }
 
+  var MODES = {
+    packing:  { title: 'Packing scan', name: 'Packing', color: '#1f3864', accent: 'var(--pack)', ready: 'Scan a packed parcel.' },
+    'return': { title: 'Return scan',  name: 'Return',  color: '#b4531a', accent: 'var(--ret)',  ready: 'Scan a returned parcel.' },
+    cancel:   { title: 'Cancel scan',  name: 'Cancel',  color: '#5b2a86', accent: 'var(--can)',  ready: 'Scan a packed parcel that was cancelled and not picked up.' }
+  };
   var state = {
-    mode: get(LS.mode) === 'return' ? 'return' : 'packing',
+    mode: MODES[get(LS.mode)] ? get(LS.mode) : 'packing',
     cond: 'Good',
     hist: readJSON(LS.hist, []),
     queue: readJSON(LS.queue, []),
@@ -203,9 +213,9 @@
   function setMode(m) {
     state.mode = m; set(LS.mode, m);
     document.body.className = m;
-    document.documentElement.style.setProperty('--accent', m === 'return' ? 'var(--ret)' : 'var(--pack)');
-    $('title').textContent = m === 'return' ? 'Return scan' : 'Packing scan';
-    var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = m === 'return' ? '#b4531a' : '#1f3864';
+    document.documentElement.style.setProperty('--accent', MODES[m].accent);
+    $('title').textContent = MODES[m].title;
+    var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = MODES[m].color;
     [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
     $('count').textContent = '-';
     setCond('Good');
@@ -235,7 +245,7 @@
       var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
       var mid = document.createElement('div');
       var c = document.createElement('div'); c.className = 'c'; c.textContent = h.code;
-      var m = document.createElement('div'); m.className = 'm'; m.textContent = (h.mode === 'return' ? 'Return' : 'Packing') + ' - ' + (h.text || 'waiting to save');
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = (MODES[h.mode] || MODES.packing).name + ' - ' + (h.text || 'waiting to save');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
       li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
@@ -343,7 +353,12 @@
           banner('');
           var kind = kindOf(r.status), det = detailText(r);
           if (r.duplicate) det = 'Already scanned' + (r.firstScanAt ? ' at ' + r.firstScanAt : '') + (r.firstScanBy ? ' by ' + r.firstScanBy : '') + (det ? '\n' + det : '');
-          else if (kind === 'warn') det = item.mode === 'return' ? 'Saved. No order found for this number yet.' : 'Saved, but this number is not in today\'s labels. Check the parcel.';
+          else if (kind === 'warn') {
+            if (item.mode === 'return') det = 'Saved. No order found for this number yet.';
+            else if (item.mode === 'cancel' && String(r.status).indexOf('PACKED') >= 0) det = 'Saved as cancelled. This parcel was never scanned as packed.' + (det ? '\n' + det : '');
+            else det = 'Saved, but this number is not in the labels. Check the parcel.';
+          }
+          else if (item.mode === 'cancel' && kind === 'ok') det = 'Marked as cancelled, not picked up.' + (det ? '\n' + det : '');
           mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
           if (item.mode === state.mode) {
             showResult(kind, r.status || 'SAVED', item.code, det);
@@ -523,7 +538,7 @@
   }
 
   // ---------- events
-  [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.addEventListener('click', function () { setMode(b.dataset.mode); showResult('', 'Ready', '', b.dataset.mode === 'return' ? 'Scan a returned parcel.' : 'Scan a packed parcel.'); }); });
+  [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.addEventListener('click', function () { setMode(b.dataset.mode); showResult('', 'Ready', '', MODES[b.dataset.mode].ready); }); });
   [].forEach.call(document.querySelectorAll('.cond button'), function (b) { b.addEventListener('click', function () { setCond(b.dataset.cond); }); });
   $('startBtn').addEventListener('click', startCamera);
   $('stopBtn').addEventListener('click', stopCamera);
