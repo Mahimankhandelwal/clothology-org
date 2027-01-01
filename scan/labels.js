@@ -188,7 +188,13 @@
             else if (text.indexOf('Courier AWB No') >= 0 && text.indexOf('Handover to') >= 0) kind = 'vaaree';
             else if (text.indexOf('Product Details') >= 0 && text.indexOf('Order No.') >= 0) kind = 'meesho';
             else if (text.indexOf('Snapdeal App') >= 0 && text.indexOf('SUBORDER CODE') >= 0) kind = 'snapdeal';
-            else if (text.indexOf('TAX INVOICE') >= 0 && text.indexOf('ACEVECTOR') >= 0) { skipped.push('page ' + pageNo + ': Snapdeal invoice page'); return; }
+            else if (text.indexOf('TAX INVOICE') >= 0 && text.indexOf('ACEVECTOR') >= 0) {
+              skipped.push('page ' + pageNo + ': Snapdeal invoice page');
+              // the invoice goes in the parcel with the label on the page before it
+              var lp = parcels[parcels.length - 1];
+              if (lp && lp.marketplace === 'Snapdeal' && lp.pages[lp.pages.length - 1] === pageNo - 1) lp.pages.push(pageNo);
+              return;
+            }
             else if (text.indexOf('Handover Report') >= 0 && text.indexOf('Shipment tracking ID') >= 0) { skipped.push('page ' + pageNo + ': Amazon handover report'); return; }
             else { problems.push('page ' + pageNo + ': not a label format this page knows'); return; }
             var vp = page.getViewport({ scale: 3 });
@@ -204,7 +210,7 @@
               else if (kind === 'vaaree') r = parseVaaree(text, codes);
               else if (kind === 'meesho') r = parseMeesho(words, text, codes);
               else r = parseSnapdeal(lines.map(function (l) { return l.text; }), codes);
-              r.seller = sellerOf(text); r.file = fileName; r.page = pageNo;
+              r.seller = sellerOf(text); r.file = fileName; r.page = pageNo; r.pages = [pageNo];
               if (!r.seller) r.warn.push('seller GSTIN not recognised');
               if (!r.awb) r.warn.push('no AWB');
               if (!r.items.length || r.items.some(function (it) { return !it[0] || it[1] == null; })) r.warn.push('items problem');

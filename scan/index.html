@@ -88,6 +88,14 @@
   .re .tag { margin-left:auto; flex:none; font-size:12px; white-space:nowrap; color:var(--muted); }
   .re li.pri .tag { color:var(--dup); font-weight:700; }
   .re li.empty { color:var(--muted); justify-content:center; }
+  .re .lab { flex:none; align-self:center; font-size:13px; font-weight:700; padding:7px 10px; border-radius:8px; border:1px solid var(--pack); background:#fff; color:var(--pack); }
+  .re .lab[disabled], .re .redl button[disabled] { opacity:.5; }
+  .re .redl { display:flex; flex-wrap:wrap; gap:8px; padding:8px 12px; border-top:1px solid var(--line); }
+  .re .redl button { flex:1 1 150px; font-size:13px; font-weight:700; padding:9px 10px; border-radius:8px; border:1px solid var(--pack); background:#fff; color:var(--pack); }
+  .re .dlinfo { font-size:13px; color:var(--muted); padding:0 12px 8px; line-height:1.4; white-space:pre-line; word-break:break-word; }
+  .re .dlinfo:empty { display:none; }
+  .re .dlinfo.good { color:var(--ok); font-weight:600; }
+  .re .dlinfo.bad { color:var(--dup); font-weight:600; }
   .older { display:block; width:100%; margin-top:10px; font-size:14px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:10px; padding:11px; }
   .result .undo { display:none; margin-top:10px; font-size:14px; font-weight:700; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:9px; padding:9px 12px; }
   .result .undo.show { display:inline-block; }
@@ -177,6 +185,11 @@
     <button type="button" class="rehead" id="reToggle" aria-expanded="false"><span>Reattempt list (label downloaded, not packed)</span><span class="n" id="reCount">-</span></button>
     <div id="rePanel" hidden>
       <div class="rebar"><span id="reInfo">Pack the PRIORITY ones first.</span><button type="button" id="reRefresh">Refresh</button></div>
+      <div class="redl" id="reDl" hidden>
+        <button type="button" id="dlPri">Download priority labels</button>
+        <button type="button" id="dlAll">Download all labels</button>
+      </div>
+      <div class="dlinfo" id="dlInfo" aria-live="polite"></div>
       <ul id="reList"><li class="empty">Loading...</li></ul>
     </div>
   </div>
@@ -465,14 +478,28 @@
   }
   // ---------- reattempt list (label downloaded, not packed). Kept in memory only, never stored on the phone.
   var re = { items: [], total: 0, loaded: false, loading: false, time: '' };
+  var dl = { busy: false, lib: null, files: {}, order: [] };
+  function pagesOf(x) { return String(x.pages || '').split(',').map(function (s) { return parseInt(s, 10); }).filter(function (n) { return n >= 1; }); }
+  function hasLabel(x) { return !!(x.file && pagesOf(x).length); }
+  function reSorted() {
+    return re.items.slice().sort(function (a, b) { return (b.priority - a.priority) || String(a.marketplace + a.courier).localeCompare(String(b.marketplace + b.courier)); });
+  }
+  function setDlButtons() {
+    var withLabel = re.items.filter(hasLabel), pri = withLabel.filter(function (x) { return x.priority; }).length;
+    $('reDl').hidden = !(re.loaded && withLabel.length);
+    $('dlPri').hidden = !pri; $('dlPri').textContent = 'Download priority labels (' + pri + ')';
+    $('dlAll').textContent = 'Download all labels (' + withLabel.length + ')';
+    $('dlPri').disabled = $('dlAll').disabled = dl.busy;
+    var bs = document.querySelectorAll('#reList .lab'); for (var i = 0; i < bs.length; i++) bs[i].disabled = dl.busy;
+  }
   function renderRe() {
     var pri = re.items.filter(function (x) { return x.priority; }).length;
     $('reCount').textContent = re.loaded ? (re.total + (pri ? '  (' + pri + ' priority)' : '')) : '-';
-    var ul = $('reList'); ul.textContent = '';
+    var ul = $('reList'); ul.textContent = ''; setDlButtons();
     function line(cls, text) { var li = document.createElement('li'); li.className = cls; li.textContent = text; ul.appendChild(li); }
     if (!re.loaded) { line('empty', re.loading ? 'Loading...' : 'Tap Refresh to load the list.'); return; }
     if (!re.items.length) { line('empty', 'Nothing pending. Every label has been packed.'); return; }
-    var sorted = re.items.slice().sort(function (a, b) { return (b.priority - a.priority) || String(a.marketplace + a.courier).localeCompare(String(b.marketplace + b.courier)); });
+    var sorted = reSorted();
     var last = '';
     sorted.forEach(function (x) {
       var g = (x.priority ? 'PRIORITY  -  ' : '') + x.marketplace + ' / ' + x.courier;
@@ -483,7 +510,14 @@
       var m = document.createElement('div'); m.className = 'm'; m.textContent = [x.sku, x.pieces ? x.pieces + ' pc' : '', x.seller].filter(Boolean).join('  -  ');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 'tag'; t.textContent = x.priority ? (x.days + (String(x.days) === '1' ? ' day' : ' days')) : String(x.date).slice(0, 6);
-      li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+      li.appendChild(mid); li.appendChild(t);
+      if (hasLabel(x)) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'lab'; b.textContent = 'Label'; b.disabled = dl.busy;
+        b.setAttribute('aria-label', 'Download the label of ' + x.awb);
+        b.addEventListener('click', function () { downloadLabels([x], 'label_' + safeName(x.awb) + '.pdf'); });
+        li.appendChild(b);
+      }
+      ul.appendChild(li);
     });
     if (re.total > re.items.length) line('empty', 'Showing ' + re.items.length + ' of ' + re.total + '.');
   }
@@ -507,6 +541,91 @@
     });
     if (re.items.length !== n) { re.total = Math.max(0, re.total - (n - re.items.length)); renderRe(); }
     return pri;
+  }
+
+  // ---------- label downloads from the reattempt list
+  // The original label page is cut out of the PDF the team uploaded to Drive. The files are kept
+  // in memory only while the page is open, never stored on the phone by this page.
+  function safeName(s) { return String(s || 'label').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60); }
+  function dlInfo(t, cls) { var e = $('dlInfo'); e.textContent = t; e.className = 'dlinfo' + (cls ? ' ' + cls : ''); }
+  function pdfLib() {
+    if (!dl.lib) {
+      dl.lib = loadScript('pdf-lib.min.js').then(function () { if (!window.PDFLib) throw new Error('The label reader did not load. Check the internet and try again.'); return window.PDFLib; });
+      dl.lib.catch(function () { dl.lib = null; });
+    }
+    return dl.lib;
+  }
+  function labelFileBytes(id) {
+    if (dl.files[id]) return dl.files[id];
+    var p = post({ action: 'labelFile', id: id, key: get(LS.key) }, 120000).then(function (r) {
+      if (r && r.ok && r.b64) return b64ToBuffer(r.b64);
+      if (refused(r)) throw new Error('LOCKED');
+      throw new Error('NOFILE');
+    });
+    dl.files[id] = p; dl.order.push(id);
+    p.catch(function () { delete dl.files[id]; });
+    while (dl.order.length > 6) delete dl.files[dl.order.shift()];
+    return p;
+  }
+  function saveBlob(bytes, name) {
+    var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    var a = document.createElement('a'); a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 60000);
+  }
+  function downloadLabels(items, name) {
+    if (dl.busy || !unlocked) return;
+    var list = items.filter(hasLabel);
+    if (!list.length) { dlInfo('No label file is on record for this.', 'bad'); return; }
+    dl.busy = true; setDlButtons();
+    // one group per source file, in the order of the list
+    var groups = [], byId = {};
+    list.forEach(function (x) { if (!byId[x.file]) { byId[x.file] = { id: x.file, items: [] }; groups.push(byId[x.file]); } byId[x.file].items.push(x); });
+    var lib, out, pagesOut = 0, lost = [], gi = 0;
+    dlInfo('Getting the label' + (list.length === 1 ? '' : 's') + '...');
+    pdfLib().then(function (L) { lib = L; return L.PDFDocument.create(); }).then(function (doc) {
+      out = doc;
+      function next() {
+        if (gi >= groups.length) return null;
+        var g = groups[gi++];
+        if (groups.length > 1) dlInfo('Getting label file ' + gi + ' of ' + groups.length + '...');
+        return labelFileBytes(g.id).then(function (buf) { return lib.PDFDocument.load(buf); }).then(function (src) {
+          var n = src.getPageCount(), idx = [];
+          g.items.forEach(function (x) {
+            var mine = pagesOf(x);
+            if (mine.some(function (p) { return p > n; })) lost.push(x.awb);
+            else idx = idx.concat(mine.map(function (p) { return p - 1; }));
+          });
+          if (!idx.length) return null;
+          return out.copyPages(src, idx).then(function (pages) { pages.forEach(function (pg) { out.addPage(pg); pagesOut++; }); });
+        }, function (e) {
+          var m = (e && e.message) || '';
+          if (m === 'LOCKED' || m !== 'NOFILE' && (!m || /abort|fetch|network|load failed/i.test(m))) throw e;
+          g.items.forEach(function (x) { lost.push(x.awb); });   // file gone from Drive, or it cannot be opened
+        }).then(next);
+      }
+      return next();
+    }).then(function () {
+      if (!pagesOut) throw new Error('NOPAGES');
+      return out.save();
+    }).then(function (bytes) {
+      saveBlob(bytes, name);
+      var got = list.length - lost.length;
+      var msg = 'Saved ' + name + ' with ' + got + (got === 1 ? ' label.' : ' labels.');
+      if (lost.length) msg += '\nCould not get: ' + lost.slice(0, 8).join(', ') + (lost.length > 8 ? ' and ' + (lost.length - 8) + ' more' : '') + '. Download these from the seller panel.';
+      msg += '\nBefore packing an old order, check on the seller panel that it is still live.';
+      dlInfo(msg, lost.length ? 'bad' : 'good');
+    }).catch(function (e) {
+      var m = (e && e.message) || '';
+      if (m === 'LOCKED') { dlInfo(''); return; }
+      if (m === 'NOPAGES') dlInfo('The label file is no longer in the Drive folder, or it cannot be opened. Download this label from the seller panel.', 'bad');
+      else if (/did not load/.test(m)) dlInfo(m, 'bad');
+      else dlInfo('No internet or the sheet did not answer. Tap again.', 'bad');
+    }).then(function () { dl.busy = false; setDlButtons(); });
+  }
+  function dlName(kind) {
+    var d = new Date(), ymd = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    return kind + '_labels_' + ymd + '_' + timeNow().replace(':', '') + '.pdf';
   }
 
   // ---------- fetch new label PDFs from the Drive folder
@@ -568,7 +687,7 @@
                 }
                 if (res.problems.length || !res.parcels.length) { failed.push(f.name + ' (' + (res.problems[0] || 'no labels found in it') + ')'); return null; }
                 fetchInfo('Saving ' + tag + '\n' + res.parcels.length + ' parcels');
-                var parcels = res.parcels.map(function (p) { return { seller: p.seller, marketplace: p.marketplace, courier: p.courier, awb: p.awb, order: p.order, alt: p.alt || '', items: p.items }; });
+                var parcels = res.parcels.map(function (p) { return { seller: p.seller, marketplace: p.marketplace, courier: p.courier, awb: p.awb, order: p.order, alt: p.alt || '', items: p.items, pages: p.pages || [p.page] }; });
                 return post({ action: 'addLabels', id: f.id, by: get(LS.name), key: get(LS.key), parcels: parcels }, 120000).then(function (ar) {
                   if (!must(ar)) { failed.push(f.name + ' (' + ((ar && ar.message) || 'not saved') + ')'); return; }
                   done.files++; done.parcels += ar.added || 0; done.pieces += ar.pieces || 0; done.dups += ar.duplicates || 0;
@@ -869,6 +988,8 @@
   });
   $('reRefresh').addEventListener('click', loadRe);
   $('fetchBtn').addEventListener('click', fetchLabels);
+  $('dlPri').addEventListener('click', function () { downloadLabels(reSorted().filter(function (x) { return x.priority; }), dlName('priority')); });
+  $('dlAll').addEventListener('click', function () { downloadLabels(reSorted(), dlName('reattempt')); });
   $('rmNo').addEventListener('click', closeRm);
   $('rmYes').addEventListener('click', function () { var id = rmId, c = rmCode; rmId = ''; rmCode = null; closeRm(); if (id) removeScan(id); else if (c) removeByCode(c.mode, c.code); });
   $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
