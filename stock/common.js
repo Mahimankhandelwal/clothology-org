@@ -5,7 +5,7 @@ var Stock = (function () {
   // The Google Sheet connector address. Filled in when the page is set up.
   var BAKED_API = 'https://script.google.com/macros/s/AKfycbym6dBOdWs_eefz0_HR9hACxgQkRYn2gwJ_L7OXbfakrxNiNqJA1ttj0hrDaX7nzALpGw/exec';
   var PREFIX = 'CL1', BPREFIX = 'CB1';     // packet label, sealed bundle label
-  var startBatch = '';                     // a batch or bundle number carried in the link, for the label page
+  var startBatch = '', startBundle = '';   // a batch number and a bundle number carried in the link, for the label page
   var LS = { api: 'stock.api', key: 'stock.key', name: 'stock.name', master: 'stock.master' };
 
   function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -18,6 +18,7 @@ var Stock = (function () {
     if (!h) return false;
     var p = new URLSearchParams(h), api = p.get('api'), k = p.get('k'), bt = p.get('batch'), changed = false;
     if (bt && /^B?\d{7,10}$/i.test(bt)) startBatch = bt.toUpperCase();
+    var bd = p.get('bundle'); if (bd && /^9\d{7}$/.test(bd)) startBundle = bd;
     if (api && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(api)) { set(LS.api, api); changed = true; }
     if (k) { set(LS.key, k); changed = true; }
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
@@ -26,11 +27,11 @@ var Stock = (function () {
   readHash();
   // the team link opened while the page is already open: take the new settings and start again
   window.addEventListener('hashchange', function () {
-    var before = startBatch; startBatch = '';
+    var before = [startBatch, startBundle]; startBatch = ''; startBundle = '';
     if (readHash()) { location.reload(); return; }
-    // a batch link opened while the label page is already open: hand the number to the page
-    if (startBatch) { try { window.dispatchEvent(new CustomEvent('stockbatch', { detail: startBatch })); } catch (e) {} }
-    else startBatch = before;
+    // a label link opened while the label page is already open: hand the numbers to the page
+    if (startBatch || startBundle) { try { window.dispatchEvent(new CustomEvent('stockbatch', { detail: { batch: startBatch, bundle: startBundle } })); } catch (e) {} }
+    else { startBatch = before[0]; startBundle = before[1]; }
   });
 
   function apiUrl() {
@@ -170,7 +171,7 @@ var Stock = (function () {
     return exact.concat(starts, has).slice(0, limit || 8).map(productObj);
   }
 
-  return { LS: LS, get: get, set: set, readJSON: readJSON, apiUrl: apiUrl, post: post, startBatch: startBatch,
+  return { LS: LS, get: get, set: set, readJSON: readJSON, apiUrl: apiUrl, post: post, startBatch: startBatch, startBundle: startBundle,
            checkDigit: checkDigit, validPacket: validPacket, validBundle: validBundle, encodeBundle: encodeBundle, dateCode: dateCode, dateFromCode: dateFromCode, niceDate: niceDate,
            shortCollection: shortCollection, labelCode: labelCode, designCode: designCode, encode: encode, decode: decode,
            askTeamCode: askTeamCode, loadMaster: loadMaster, getMaster: getMaster, supplierName: supplierName, findProduct: findProduct, searchProducts: searchProducts };

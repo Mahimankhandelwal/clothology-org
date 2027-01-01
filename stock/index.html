@@ -28,7 +28,9 @@
   .opts span { font-size:13px; color:var(--muted); min-width:64px; }
   .opts button { flex:1; padding:10px 4px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); }
   .opts button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
-  #reasonRow button { font-size:14px; padding:10px 2px; }
+  #reasonRow button, #takeRow button { font-size:14px; padding:10px 2px; }
+  .opts input::-webkit-outer-spin-button, .opts input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+  .opts input { -moz-appearance:textfield; appearance:textfield; flex:0 0 74px; min-width:0; width:74px; font-size:16px; font-weight:700; padding:9px 8px; border-radius:10px; border:2px solid var(--accent); background:#fff; color:var(--ink); text-align:center; }
   .result .msg.alert { background:#ffe2b8; color:#8a3c00; padding:9px 11px; border-radius:9px; margin-top:9px; }
   .cam { position:relative; background:#0d1117; border-radius:14px; overflow:hidden; aspect-ratio:4/3; }
   .cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
@@ -105,6 +107,12 @@
     <button type="button" data-reason="Offline bill" aria-pressed="false">Offline bill</button>
     <button type="button" data-reason="Myntra SOR" aria-pressed="false">Myntra SOR</button>
   </div>
+  <div class="opts" id="takeRow" role="group" aria-label="How many pieces are taken out of the bundle">
+    <span>Take out</span>
+    <button type="button" data-take="all" aria-pressed="true">All pieces</button>
+    <button type="button" data-take="some" aria-pressed="false">Some pieces</button>
+    <input id="takeQty" type="number" inputmode="numeric" min="1" max="498" placeholder="Pcs" aria-label="How many pieces are taken out" hidden>
+  </div>
   <div class="opts" id="fromRow" role="group" aria-label="Where the packet came back from">
     <span>Back from</span>
     <button type="button" data-from="customer" aria-pressed="true">Customer</button>
@@ -173,13 +181,13 @@
                 OUT: { title: 'Stock OUT', color: '#1f3864', ready: 'Scan each packet or bundle as it leaves the warehouse for the dispatch hall.' },
                 RETURN: { title: 'Return IN', color: '#b4531a', ready: 'Scan each returned packet.' },
                 DAMAGE: { title: 'Mark damaged', color: '#9c1f2e', ready: 'Scan a packet that is damaged. That one packet is taken out of sale stock.' },
-                OPEN: { title: 'Open a bundle', color: '#5b3a8c', ready: 'Scan the sealed bundle you are opening for the rack. Stock stays the same and its packets get their own labels.' },
+                OPEN: { title: 'Open a bundle', color: '#5b3a8c', ready: 'Scan the sealed bundle you are opening. All pieces: every piece gets its own label. Some pieces: type how many you take out; they get labels and the rest stays a bundle with a fresh label.' },
                 CHECK: { title: 'Check a packet', color: '#44505f', ready: 'Scan a label to see its details. Nothing is saved.' } };
   function $(id) { return document.getElementById(id); }
 
   var state = {
     mode: (MODES[S.get(K.mode)] && S.get(K.mode) !== 'DAMAGE' && S.get(K.mode) !== 'OPEN') ? S.get(K.mode) : 'IN',      // the page never opens in Damage or Open bundle by itself
-    loc: S.get(K.loc), cond: 'Good', reason: 'Sale', from: 'customer',
+    loc: S.get(K.loc), cond: 'Good', reason: 'Sale', from: 'customer', take: 'all',
     hist: S.readJSON(K.hist, []), queue: S.readJSON(K.queue, []),
     sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0
   };
@@ -211,8 +219,17 @@
     $('condRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
     $('reasonRow').className = 'opts' + (m === 'OUT' ? ' show' : '');
     $('fromRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
+    $('takeRow').className = 'opts' + (m === 'OPEN' ? ' show' : '');
     $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : m === 'DAMAGE' ? 'Mark' : m === 'OPEN' ? 'Open' : 'Save';
-    setCond('Good'); setReason('Sale'); setFrom('customer');
+    setCond('Good'); setReason('Sale'); setFrom('customer'); setTake('all');
+  }
+  // opening a bundle: all the pieces, or only some (the rest is packed again as a smaller bundle)
+  function setTake(v) {
+    state.take = v;
+    [].forEach.call(document.querySelectorAll('#takeRow button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.take === v)); });
+    var inp = $('takeQty'); inp.hidden = v !== 'some'; inp.value = '';
+    if (state.mode === 'OPEN') $('title').textContent = v === 'some' ? 'Take pieces from a bundle' : MODES.OPEN.title;
+    state.lastCode = '';
   }
   // a return comes from a customer (the usual case) or is unsold stock sent back from the dispatch hall
   function setFrom(v) {
@@ -247,7 +264,7 @@
       var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
       var mid = document.createElement('div');
       var c = document.createElement('div'); c.className = 'c'; c.textContent = (h.sku || (h.bundle ? 'Bundle' : 'Packet')) + '  ' + h.packet;
-      var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + (h.reason && h.reason !== 'Sale' ? ' (' + h.reason + ')' : '') + (h.from === 'hall' ? ' (from dispatch hall)' : '') + ' - ' + (h.text || 'waiting to save');
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + (h.reason && h.reason !== 'Sale' ? ' (' + h.reason + ')' : '') + (h.from === 'hall' ? ' (from dispatch hall)' : '') + (h.take ? ' (took ' + h.take + ')' : '') + ' - ' + (h.text || 'waiting to save');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
       li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
@@ -306,16 +323,26 @@
       beep(300, 300); buzz([120, 80, 120]); return;
     }
     var isBundle = d ? d.bundle : S.validBundle(packet);
+    var take = '';
+    if (state.mode === 'OPEN' && state.take === 'some') {
+      take = parseInt($('takeQty').value, 10);
+      if (!(take >= 1)) {
+        // never open the whole bundle by accident: the number has to be typed for every bundle
+        showResult('warn', 'HOW MANY PIECES?', d ? designLine(d.design, d.single, d.colour) : '', '', 'Type how many pieces you are taking out of this bundle, then scan it again.');
+        beep(600, 180); buzz([80, 60, 80]); state.lastCode = ''; $('takeQty').focus(); return;
+      }
+    }
     var item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: code, packet: packet, bundle: isBundle,
                  sku: d ? 'Design ' + d.design + (d.single ? ' Single' : '') + (d.bundle ? ' bundle of ' + d.qty : '') : '', mode: state.mode,
                  loc: state.loc, cond: state.mode === 'RETURN' ? state.cond : '', reason: state.mode === 'OUT' ? state.reason : '',
-                 from: state.mode === 'RETURN' ? state.from : '',
+                 from: state.mode === 'RETURN' ? state.from : '', take: take,
                  by: S.get(LS.name), t: timeNow(), via: via || 'camera' };
-    state.hist.unshift({ id: item.id, packet: packet, bundle: isBundle, sku: item.sku, mode: item.mode, reason: item.reason, from: item.from, t: item.t, kind: '', text: '' });
+    state.hist.unshift({ id: item.id, packet: packet, bundle: isBundle, sku: item.sku, mode: item.mode, reason: item.reason, from: item.from, take: take, t: item.t, kind: '', text: '' });
     saveHist();
     state.queue.push(item); saveQueue();
     showResult('', state.mode === 'CHECK' ? 'Checking...' : 'Saving...', d ? designLine(d.design, d.single, d.colour) : (isBundle ? 'Bundle ' : 'Packet ') + packet, d ? labelText(d) : '', '');
     if (state.mode === 'RETURN') setCond('Good');
+    if (take) $('takeQty').value = '';            // the next bundle needs its own number
     pump();
   }
   function pump() {
@@ -323,7 +350,7 @@
     if (!S.apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; return; }
     state.sending = true;
     var item = state.queue[0];
-    S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, reason: item.reason || '', from: item.from || '', by: item.by, id: item.id })
+    S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, reason: item.reason || '', from: item.from || '', take: item.take || '', by: item.by, id: item.id })
       .then(function (r) {
         if (!r || !r.ok) {
           if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); state.sending = false; $('net').textContent = 'Team code needed'; return; }
@@ -337,7 +364,9 @@
           mark(item.id, kind, r.status + (r.message && kind !== 'ok' ? ' - ' + r.message : ''), r.sku ? shortName(r.sku) + (r.bundle ? ' bundle of ' + r.qty : '') : '');
           showResult(kind, r.status || 'SAVED', (r.sku ? designLine(S.labelCode(r.sku).design, S.labelCode(r.sku).single, r.colour) : (item.bundle ? 'Bundle ' : 'Packet ') + item.packet), r.sku ? answerText(r) : '', r.message || '');
           // an opened bundle: the packets inside now need their own labels
-          if (r.bundle && r.batch && r.packetStatus === 'OPENED') showLink('labels.html#batch=' + encodeURIComponent(r.batch), 'Print the ' + r.qty + ' packet labels');
+          if (r.bundle && r.print === 'both' && r.batch) showLink('labels.html#batch=' + encodeURIComponent(r.batch) + '&bundle=' + encodeURIComponent(r.bundle), 'Print the ' + (r.taken ? r.taken + ' ' : '') + 'packet labels and the fresh bundle label');
+          else if (r.bundle && r.print === 'bundle') showLink('labels.html#bundle=' + encodeURIComponent(r.bundle), 'Print the fresh bundle label');
+          else if (r.bundle && r.batch && r.packetStatus === 'OPENED') showLink('labels.html#batch=' + encodeURIComponent(r.batch), 'Print the ' + r.qty + ' packet labels');
           if (typeof r.todayIn === 'number') { $('tin').textContent = r.todayIn; $('tout').textContent = r.todayOut; }
           if (kind === 'ok' && r.hallBefore > 0) {
             // saved, but the dispatch hall already held this design: make the warehouse person look
@@ -515,6 +544,8 @@
   [].forEach.call(document.querySelectorAll('#condRow button'), function (b) { b.addEventListener('click', function () { setCond(b.dataset.cond); }); });
   [].forEach.call(document.querySelectorAll('#reasonRow button'), function (b) { b.addEventListener('click', function () { setReason(b.dataset.reason); }); });
   [].forEach.call(document.querySelectorAll('#fromRow button'), function (b) { b.addEventListener('click', function () { setFrom(b.dataset.from); }); });
+  [].forEach.call(document.querySelectorAll('#takeRow button'), function (b) { b.addEventListener('click', function () { setTake(b.dataset.take); if (b.dataset.take === 'some') $('takeQty').focus(); }); });
+  $('takeQty').addEventListener('input', function () { state.lastCode = ''; });   // a bundle still in front of the camera is read again once the number is typed
   $('startBtn').addEventListener('click', startCamera);
   $('stopBtn').addEventListener('click', stopCamera);
   $('torchBtn').addEventListener('click', function () {

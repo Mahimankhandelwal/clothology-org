@@ -177,7 +177,7 @@
       <button type="button" class="btn light" id="reBtn">Show labels</button>
     </div>
     <div class="msg" id="reMsg"></div>
-    <p class="hint">Use this when the printer jams. It prints the same packet numbers again and does not add anything to stock. Never make the same lot twice. The number of an opened bundle prints the packet labels for the pieces that were inside it.</p>
+    <p class="hint">Use this when the printer jams. It prints the same packet numbers again and does not add anything to stock. Never make the same lot twice. A sealed bundle's number prints a fresh label for that bundle with the pieces it holds now. The number of an opened bundle prints the packet labels for the pieces that were inside it.</p>
   </section>
 </main>
 
@@ -391,11 +391,12 @@
     var pad = 3 * u, qrSide = tall ? sz.w - 2 * pad : sz.h - 2 * pad;
     var textW = tall ? sz.w - 2 * pad : sz.w - qrSide - 3 * pad;
     var lc = S.labelCode(batch.sku), bundle = batch.pack === 'bundle';
+    var each = bundle ? ((batch.eachOf && batch.eachOf[packet]) || batch.each) : 1;      // bundles of one lot can hold different pieces after a take
     var box = el('div', 'label' + (tall ? ' tall' : ''));
     box.style.width = mm(sz.w); box.style.height = mm(sz.h); box.style.padding = mm(pad); box.style.gap = mm(pad);
     var q = el('div', 'qr'); q.style.width = mm(qrSide); q.style.height = mm(qrSide);
     q.innerHTML = qrSvg(bundle
-      ? S.encodeBundle({ bundle: packet, qty: batch.each, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate })
+      ? S.encodeBundle({ bundle: packet, qty: each, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate })
       : S.encode({ packet: packet, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate }));
     var t = el('div', 'txt');
 
@@ -429,7 +430,7 @@
     }
     if (bundle) {
       // a sealed bundle: a black band with the number of pieces, so nobody takes it for a single packet
-      var bt = 'BUNDLE \u00b7 ' + batch.each + ' PCS', band = el('div', 'bundle', bt), bf = Math.min(3 * u, (textW - 3.2 * u) / (bt.length * 0.7));
+      var bt = 'BUNDLE \u00b7 ' + each + ' PCS', band = el('div', 'bundle', bt), bf = Math.min(3 * u, (textW - 3.2 * u) / (bt.length * 0.7));
       band.style.fontSize = mm(bf); band.style.lineHeight = '1.15'; band.style.padding = mm(0.3 * u) + ' ' + mm(1.6 * u); band.style.marginTop = mm(0.5 * u);
       mid.appendChild(band);
     }
@@ -454,20 +455,24 @@
     sheet.appendChild(frag);
     $('printCount').textContent = count ? count + ' labels' : '';
     $('printBtn').disabled = !count; $('clearBtn').disabled = !count;
-    $('batchList').textContent = state.made.map(function (b) { return b.batch + '  ' + b.sku + ' x ' + b.packets.length + (b.pack === 'bundle' ? ' bundles of ' + b.each : ''); }).join('   \u00b7   ');
+    $('batchList').textContent = state.made.map(function (b) {
+      return (b.single ? b.packets[0] : b.batch) + '  ' + b.sku + (b.pack === 'bundle' ? (b.single ? '  bundle of ' + b.each : ' x ' + b.packets.length + ' bundles') : ' x ' + b.packets.length);
+    }).join('   \u00b7   ');
   }
 
   // ---------- print again
-  function reprint() {
-    var q = $('reBatch').value.trim(); if (!q) return;
+  function sameLot(a, b) { return a.batch === b.batch && (!a.single && !b.single || (a.single && b.single && a.packets[0] === b.packets[0])); }
+  function reprint(q) {
+    q = String(q == null ? $('reBatch').value : q).trim(); if (!q) return Promise.resolve();
     note('reMsg', 'ok', 'Looking...');
-    S.post({ action: 'batch', batch: q }).then(function (r) {
+    return S.post({ action: 'batch', batch: q }).then(function (r) {
       if (!r || !r.ok) { note('reMsg', 'bad', (r && r.message) || 'Not found.'); return; }
-      state.made = state.made.filter(function (b) { return b.batch !== r.batch; }); state.made.push(r);
+      state.made = state.made.filter(function (b) { return !sameLot(b, r); }); state.made.push(r);
       drawLabels();
       note('reMsg', 'ok', r.fromBundle ? 'Bundle ' + r.fromBundle + ' was opened. Its ' + r.packets.length + ' packet labels for ' + r.sku + ' are shown above, ready to print. Stick one on each packet.'
+                        : r.single ? 'Bundle ' + r.packets[0] + ': ' + r.sku + ', its label for ' + r.each + ' pieces is shown above, ready to print. Stick it over the old bundle label.'
                         : r.batch + ': ' + r.sku + ', ' + r.packets.length + (r.pack === 'bundle' ? ' bundle label' : ' label') + (r.packets.length === 1 ? '' : 's')
-                          + (r.pack === 'bundle' ? ' (' + r.each + ' pieces each)' : '') + (r.packets.length === 1 ? ' is' : ' are') + ' shown above, ready to print.');
+                          + (r.packets.length === 1 ? ' is' : ' are') + ' shown above, ready to print.');
       $('printArea').scrollIntoView({ behavior: 'smooth' });
     }).catch(function () { note('reMsg', 'bad', 'No answer from the sheet. Check the internet and try again.'); });
   }
@@ -495,7 +500,7 @@
   });
   $('clearBtn').addEventListener('click', function () { state.made = []; drawLabels(); note('makeMsg', '', ''); });
   $('sizeSel').addEventListener('change', function () { S.set(K.size, this.value); drawLabels(); });
-  $('reBtn').addEventListener('click', reprint);
+  $('reBtn').addEventListener('click', function () { reprint(); });
   $('reBatch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); reprint(); } });
   function refreshWho() { $('whoBtn').textContent = S.get(LS.name) || 'Set name'; }
   $('whoBtn').addEventListener('click', function () {
@@ -516,8 +521,16 @@
   }).catch(function () { if (!S.getMaster()) banner('No internet. Labels can only be made when the Google Sheet can be reached.'); });
 
   // opened from the scan page after a bundle was opened: show its packet labels straight away
-  if (S.startBatch && S.apiUrl()) { $('reBatch').value = S.startBatch; reprint(); }
-  window.addEventListener('stockbatch', function (e) { $('reBatch').value = e.detail; reprint(); });
+  // after pieces were taken out of a bundle the link carries both: the packet labels of the pieces taken and the fresh bundle label
+  function fromLink(batch, bundle) {
+    if (!S.apiUrl() || (!batch && !bundle)) return;
+    $('reBatch').value = batch || bundle;
+    Promise.resolve(batch ? reprint(batch) : null).then(function () { return bundle ? reprint(bundle) : null; }).then(function () {
+      if (batch && bundle && state.made.length >= 2) note('reMsg', 'ok', 'The packet labels for the pieces taken out and the fresh bundle label are shown above, ready to print. Stick the fresh bundle label over the old one.');
+    }).catch(function () { note('reMsg', 'bad', 'No answer from the sheet. Check the internet and try again.'); });
+  }
+  fromLink(S.startBatch, S.startBundle);
+  window.addEventListener('stockbatch', function (e) { fromLink(e.detail.batch, e.detail.bundle); });
 
   // used by the page tests: draws given batches without touching the sheet
   window.StockLabels = { show: function (batches) { state.made = batches; drawLabels(); } };
