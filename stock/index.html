@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1c6b3a">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>Stock IN / OUT scan</title>
+<style>
+  :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --bg:#f3f5f8; --card:#ffffff;
+          --in:#1c6b3a; --out:#1f3864; --ret:#b4531a; --chk:#44505f;
+          --ok:#1c7c3c; --okbg:#d9f2e0; --dup:#b3261e; --dupbg:#fbdcd9; --warn:#8a5a00; --warnbg:#ffedb8; --wait:#44505f; --waitbg:#e4e8ee; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+              font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; font-size:16px; }
+  body { padding-bottom:env(safe-area-inset-bottom); }
+  header { background:var(--accent,var(--in)); color:#fff; padding:10px 14px; padding-top:calc(10px + env(safe-area-inset-top));
+           display:flex; align-items:center; justify-content:space-between; gap:10px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:.2px; }
+  header .who { font-size:13px; opacity:.9; background:rgba(255,255,255,.16); border:0; color:#fff; border-radius:999px; padding:6px 12px; }
+  main { max-width:560px; margin:0 auto; padding:12px; }
+  .modes { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:10px; }
+  .modes button { font-size:16px; font-weight:700; padding:14px 4px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
+  .modes button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .opts { display:none; gap:6px; margin-bottom:10px; align-items:center; }
+  .opts.show { display:flex; }
+  .opts span { font-size:13px; color:var(--muted); min-width:64px; }
+  .opts button { flex:1; padding:10px 4px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); }
+  .opts button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .cam { position:relative; background:#0d1117; border-radius:14px; overflow:hidden; aspect-ratio:4/3; }
+  .cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
+  .cam .band { position:absolute; left:50%; top:50%; width:62%; aspect-ratio:1/1; transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.9); border-radius:14px;
+               box-shadow:0 0 0 2000px rgba(0,0,0,.35); pointer-events:none; }
+  .cam .hint { position:absolute; left:0; right:0; bottom:8px; text-align:center; color:#fff; font-size:13px; text-shadow:0 1px 3px #000; pointer-events:none; }
+  .cam .start { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#0d1117; color:#fff; text-align:center; padding:16px; }
+  .cam .start button { font-size:19px; font-weight:700; padding:16px 26px; border-radius:14px; border:0; background:#fff; color:var(--ink); }
+  .cam .start p { margin:0; font-size:14px; opacity:.85; }
+  .cam.flash .band { border-color:#39d353; }
+  .camrow { display:flex; gap:8px; margin:8px 0 12px; }
+  .camrow button, .camrow label { flex:1; text-align:center; padding:11px 6px; border-radius:10px; border:1px solid var(--line); background:#fff; font-size:14px; font-weight:600; color:var(--ink); }
+  .camrow input[type=file] { display:none; }
+  .result { border-radius:14px; padding:14px; margin-bottom:12px; background:var(--waitbg); color:var(--wait); min-height:118px; }
+  .result .st { font-size:24px; font-weight:800; line-height:1.15; }
+  .result .sku { font-size:22px; font-weight:800; margin-top:6px; color:var(--ink); }
+  .result .det { font-size:15px; margin-top:4px; line-height:1.4; white-space:pre-line; color:var(--ink); }
+  .result .msg { font-size:15px; margin-top:6px; line-height:1.35; font-weight:600; }
+  .result.ok { background:var(--okbg); color:var(--ok); }
+  .result.dup { background:var(--dupbg); color:var(--dup); }
+  .result.warn { background:var(--warnbg); color:var(--warn); }
+  .manual { display:flex; gap:8px; margin-bottom:12px; }
+  .manual input { flex:1; min-width:0; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  .manual button { font-size:16px; font-weight:700; padding:12px 16px; border-radius:10px; border:0; background:var(--accent,var(--in)); color:#fff; }
+  .bar { display:flex; justify-content:space-between; align-items:center; font-size:14px; color:var(--muted); margin:2px 2px 8px; gap:8px; }
+  .bar b { color:var(--ink); font-size:16px; }
+  ul.hist { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  ul.hist li { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-top:1px solid var(--line); font-size:14px; }
+  ul.hist li:first-child { border-top:0; }
+  ul.hist .dot { width:10px; height:10px; border-radius:50%; margin-top:5px; flex:none; background:var(--wait); }
+  ul.hist .dot.ok { background:var(--ok); } ul.hist .dot.dup { background:var(--dup); } ul.hist .dot.warn { background:#d99a00; }
+  ul.hist .c { font-weight:700; }
+  ul.hist .m { color:var(--muted); font-size:13px; }
+  ul.hist .t { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
+  ul.hist li.empty { color:var(--muted); justify-content:center; }
+  .note { font-size:13px; color:var(--muted); margin:10px 2px; line-height:1.4; }
+  .note a { color:var(--out); }
+  .banner { display:none; background:var(--dupbg); color:var(--dup); border-radius:10px; padding:10px 12px; font-size:14px; margin-bottom:10px; line-height:1.35; }
+  .banner.show { display:block; }
+  dialog { border:0; border-radius:16px; padding:18px; width:min(92vw,420px); color:var(--ink); }
+  dialog::backdrop { background:rgba(10,15,25,.55); }
+  dialog h2 { margin:0 0 10px; font-size:19px; }
+  dialog label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  dialog input { width:100%; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line); }
+  dialog .row { display:flex; gap:8px; margin-top:16px; }
+  dialog .row button { flex:1; font-size:16px; font-weight:700; padding:12px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  dialog .row button.primary { background:var(--out); color:#fff; border-color:var(--out); }
+  dialog .small { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.4; word-break:break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Stock IN</h1>
+  <button class="who" id="whoBtn" type="button">Set name</button>
+</header>
+<main>
+  <div class="banner" id="banner"></div>
+
+  <div class="modes" role="group" aria-label="Scan type">
+    <button type="button" data-mode="IN" aria-pressed="true">IN</button>
+    <button type="button" data-mode="OUT" aria-pressed="false">OUT</button>
+    <button type="button" data-mode="RETURN" aria-pressed="false">Return</button>
+    <button type="button" data-mode="CHECK" aria-pressed="false">Check</button>
+  </div>
+
+  <div class="opts" id="locRow" role="group" aria-label="Where the packet is kept"><span>Kept in</span></div>
+  <div class="opts" id="condRow" role="group" aria-label="Condition of the returned packet">
+    <span>Condition</span>
+    <button type="button" data-cond="Good" aria-pressed="true">Good</button>
+    <button type="button" data-cond="Damaged" aria-pressed="false">Damaged</button>
+  </div>
+
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <div class="band"></div>
+    <div class="hint" id="hint">Keep the square code inside the box</div>
+    <div class="start" id="startPane">
+      <button type="button" id="startBtn">Start camera</button>
+      <p id="startMsg">Tap once and allow the camera.</p>
+    </div>
+  </div>
+  <div class="camrow">
+    <button type="button" id="torchBtn" hidden>Light on</button>
+    <label for="photo">Scan from photo</label>
+    <input type="file" id="photo" accept="image/*" capture="environment">
+    <button type="button" id="stopBtn" hidden>Stop camera</button>
+  </div>
+
+  <div class="result" id="result" aria-live="polite">
+    <div class="st" id="rSt">Ready</div>
+    <div class="sku" id="rSku"></div>
+    <div class="det" id="rDet">Scan the product label to begin.</div>
+    <div class="msg" id="rMsg"></div>
+  </div>
+
+  <form class="manual" id="manual" autocomplete="off">
+    <input id="manualInput" inputmode="numeric" autocorrect="off" spellcheck="false" placeholder="Or type the packet number" aria-label="Type the packet number printed on the label">
+    <button type="submit">Save</button>
+  </form>
+
+  <div class="bar"><span>Today: IN <b id="tin">-</b> &nbsp; OUT <b id="tout">-</b></span><span id="net">Checking link...</span></div>
+  <ul class="hist" id="hist"><li class="empty">No scans on this phone yet.</li></ul>
+  <p class="note">Scan the square code on the product label. If the camera will not read it, use Scan from photo, or type the number printed after "No." on the label and press Save. A scanner gun also works: click in the box above and scan.</p>
+  <p class="note"><a href="labels.html">Make product labels</a></p>
+</main>
+
+<dialog id="dlg">
+  <h2>This phone</h2>
+  <label for="nameInput">Your name (shown in the sheet beside each scan)</label>
+  <input id="nameInput" maxlength="30" autocomplete="off" placeholder="For example Ramesh">
+  <div class="small" id="dlgInfo"></div>
+  <div class="row">
+    <button type="button" id="dlgCancel">Close</button>
+    <button type="button" class="primary" id="dlgSave">Save</button>
+  </div>
+</dialog>
+
+<script src="../scan/barcode-detector.js"></script>
+<script src="common.js"></script>
+<script>
+(function () {
+  'use strict';
+  var S = window.Stock, LS = S.LS;
+  var K = { mode: 'stock.mode', loc: 'stock.loc', hist: 'stock.hist', queue: 'stock.queue' };
+  var MODES = { IN: { title: 'Stock IN', color: '#1c6b3a', ready: 'Scan each packet as it goes into stock.' },
+                OUT: { title: 'Stock OUT', color: '#1f3864', ready: 'Scan each packet as it is picked for an order.' },
+                RETURN: { title: 'Return IN', color: '#b4531a', ready: 'Scan each returned packet.' },
+                CHECK: { title: 'Check a packet', color: '#44505f', ready: 'Scan a label to see its details. Nothing is saved.' } };
+  function $(id) { return document.getElementById(id); }
+
+  var state = {
+    mode: MODES[S.get(K.mode)] ? S.get(K.mode) : 'IN',
+    loc: S.get(K.loc), cond: 'Good',
+    hist: S.readJSON(K.hist, []), queue: S.readJSON(K.queue, []),
+    sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0
+  };
+
+  // ---------- UI helpers
+  function locations() { var m = S.getMaster(); return (m && m.locations && m.locations.length) ? m.locations : ['Godown', 'RACK']; }
+  function drawLocations() {
+    var row = $('locRow'), list = locations();
+    [].slice.call(row.querySelectorAll('button')).forEach(function (b) { row.removeChild(b); });
+    if (list.indexOf(state.loc) < 0) state.loc = list[0];
+    list.forEach(function (name) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+      b.setAttribute('aria-pressed', String(name === state.loc));
+      b.addEventListener('click', function () { state.loc = name; S.set(K.loc, name); drawLocations(); });
+      row.appendChild(b);
+    });
+  }
+  function setMode(m) {
+    state.mode = m; S.set(K.mode, m);
+    document.documentElement.style.setProperty('--accent', MODES[m].color);
+    $('title').textContent = MODES[m].title;
+    var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = MODES[m].color;
+    [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
+    $('locRow').className = 'opts' + (m === 'IN' || m === 'RETURN' ? ' show' : '');
+    $('condRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
+    $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : 'Save';
+    setCond('Good');
+  }
+  function setCond(c) {
+    state.cond = c;
+    [].forEach.call(document.querySelectorAll('#condRow button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.cond === c)); });
+  }
+  function showResult(kind, st, sku, det, msg) {
+    $('result').className = 'result' + (kind ? ' ' + kind : '');
+    $('rSt').textContent = st; $('rSku').textContent = sku || ''; $('rDet').textContent = det || ''; $('rMsg').textContent = msg || '';
+  }
+  function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
+  function timeNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function modeWord(m) { return m === 'RETURN' ? 'Return' : m === 'CHECK' ? 'Check' : m; }
+  function renderHist() {
+    var ul = $('hist'); ul.textContent = '';
+    if (!state.hist.length) { var e = document.createElement('li'); e.className = 'empty'; e.textContent = 'No scans on this phone yet.'; ul.appendChild(e); return; }
+    state.hist.slice(0, 30).forEach(function (h) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
+      var mid = document.createElement('div');
+      var c = document.createElement('div'); c.className = 'c'; c.textContent = (h.sku || 'Packet') + '  ' + h.packet;
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + ' - ' + (h.text || 'waiting to save');
+      mid.appendChild(c); mid.appendChild(m);
+      var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
+      li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+    });
+  }
+  function saveHist() { state.hist = state.hist.slice(0, 60); S.set(K.hist, JSON.stringify(state.hist)); renderHist(); }
+  function saveQueue() { S.set(K.queue, JSON.stringify(state.queue)); }
+  function mark(id, kind, text, sku) {
+    for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) { state.hist[i].kind = kind; state.hist[i].text = text; if (sku) state.hist[i].sku = sku; break; }
+    saveHist();
+  }
+
+  // ---------- sound and vibration
+  var audio = null;
+  function beep(freq, ms) {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'square'; o.frequency.value = freq; g.gain.value = 0.18;
+      o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+    } catch (e) {}
+  }
+  function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+
+  // ---------- what a scan shows
+  // From the label alone (works with no internet), then replaced by the sheet's answer.
+  function designLine(design, single, colour) { return 'Design ' + design + (colour ? '  \u00b7  ' + colour : '') + (single ? '  \u00b7  Single' : ''); }
+  function labelText(d) {
+    var l1 = d.collection ? d.collection + ' Collection' : '';
+    var l2 = 'Packet ' + d.packet;
+    var sup = S.supplierName(d.supplier), when = S.niceDate(d.buyDate);
+    var l3 = (when ? 'Bought ' + when : '') + (sup && d.supplier !== 'V00' ? (when ? ' from ' : 'From ') + sup : '');
+    return [l1, l2, l3].filter(Boolean).join('\n');
+  }
+  function answerText(r) {
+    var l1 = r.collection || '';
+    var l2 = 'Packet ' + r.packet + (r.sku ? ' \u00b7 SKU ' + r.sku : '');
+    var from = r.supplier && r.supplierCode !== 'V00' ? r.supplier : '';
+    var l3 = r.type === 'OPENING STOCK' && !r.buyDate ? 'Opening stock' : ((r.buyDate ? 'Bought ' + r.buyDate : '') + (from ? (r.buyDate ? ' from ' : 'From ') + from : ''));
+    var l4 = typeof r.stock === 'number' ? 'In stock now: ' + r.stock + (r.reorder ? '  (re-order level ' + r.reorderLevel + ')' : '') + (r.location && r.packetStatus === 'IN STOCK' ? '  \u00b7 ' + r.location : '') : '';
+    return [l1, l2, l3, l4].filter(Boolean).join('\n');
+  }
+  function shortName(sku) { var c = S.labelCode(sku); return 'Design ' + c.design + (c.single ? ' Single' : ''); }
+
+  // ---------- sending to the sheet
+  function submit(code, via) {
+    code = String(code || '').trim();
+    if (!code) return;
+    var d = S.decode(code), packet = d ? d.packet : code.replace(/[\s-]+/g, '');
+    if (!d && !S.validPacket(packet)) {
+      var typed = /^\d+$/.test(packet);
+      showResult('warn', typed ? 'WRONG NUMBER' : 'NOT A STOCK LABEL', '', '', typed ? 'This packet number is not right. Check the digits and type again.' : 'This is not a CLOTHOLOGY stock label. Scan the square code on the product label.');
+      beep(300, 300); buzz([120, 80, 120]); return;
+    }
+    var item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: code, packet: packet, sku: d ? 'Design ' + d.design + (d.single ? ' Single' : '') : '', mode: state.mode,
+                 loc: state.loc, cond: state.mode === 'RETURN' ? state.cond : '', by: S.get(LS.name), t: timeNow(), via: via || 'camera' };
+    state.hist.unshift({ id: item.id, packet: packet, sku: item.sku, mode: item.mode, t: item.t, kind: '', text: '' });
+    saveHist();
+    state.queue.push(item); saveQueue();
+    showResult('', state.mode === 'CHECK' ? 'Checking...' : 'Saving...', d ? designLine(d.design, d.single, d.colour) : 'Packet ' + packet, d ? labelText(d) : '', '');
+    if (state.mode === 'RETURN') setCond('Good');
+    pump();
+  }
+  function pump() {
+    if (state.sending || !state.queue.length) return;
+    if (!S.apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; return; }
+    state.sending = true;
+    var item = state.queue[0];
+    S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, by: item.by, id: item.id })
+      .then(function (r) {
+        if (!r || !r.ok) {
+          if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); state.sending = false; $('net').textContent = 'Blocked'; return; }
+          state.queue.shift(); saveQueue();
+          mark(item.id, 'warn', (r && r.message) || 'Not saved');
+          showResult('warn', 'NOT SAVED', item.sku || 'Packet ' + item.packet, '', (r && r.message) || 'The sheet refused this scan.');
+          beep(220, 350); buzz([120, 80, 120]);
+        } else {
+          state.queue.shift(); saveQueue(); banner('');
+          var kind = r.kind || 'warn';
+          mark(item.id, kind, r.status + (r.message && kind !== 'ok' ? ' - ' + r.message : ''), r.sku ? shortName(r.sku) : '');
+          showResult(kind, r.status || 'SAVED', (r.sku ? designLine(S.labelCode(r.sku).design, S.labelCode(r.sku).single, r.colour) : 'Packet ' + item.packet), r.sku ? answerText(r) : '', r.message || '');
+          if (typeof r.todayIn === 'number') { $('tin').textContent = r.todayIn; $('tout').textContent = r.todayOut; }
+          if (kind === 'ok') { beep(1200, 90); buzz(60); }
+          else if (kind === 'dup') { beep(300, 400); buzz([200, 100, 200]); }
+          else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
+        }
+        $('net').textContent = 'Linked to sheet';
+        state.sending = false; pump();
+      })
+      .catch(function () {
+        state.sending = false;
+        $('net').textContent = 'No internet, ' + state.queue.length + ' waiting';
+        mark(item.id, '', 'waiting for internet');
+        var d = S.decode(item.code);
+        showResult('', 'WAITING', d ? designLine(d.design, d.single, d.colour) : 'Packet ' + item.packet, d ? labelText(d) : '', 'No internet. The scan is kept on this phone and will be saved when the connection is back.');
+        setTimeout(pump, 5000);
+      });
+  }
+
+  // ---------- code reading
+  // First choice: the phone's own reader (most Android phones). Otherwise the ZXing reader stored with the site.
+  var FORMATS = ['qr_code'];
+  var nativeDet = null, wasmDet = null, engineReady = null;
+  function initEngine() {
+    if (engineReady) return engineReady;
+    engineReady = Promise.resolve().then(function () {
+      if ('BarcodeDetector' in window && window.BarcodeDetector.getSupportedFormats) {
+        return window.BarcodeDetector.getSupportedFormats().then(function (f) {
+          if (f.indexOf('qr_code') >= 0) nativeDet = new window.BarcodeDetector({ formats: FORMATS });
+        }).catch(function () {});
+      }
+    }).then(function () {
+      var api = window.BarcodeDetectionAPI;
+      if (api && api.BarcodeDetector) {
+        try {
+          api.prepareZXingModule({ overrides: { locateFile: function (path, prefix) { return /\.wasm$/.test(path) ? '../scan/zxing_reader.wasm' : prefix + path; } } });
+          wasmDet = new api.BarcodeDetector({ formats: FORMATS });
+        } catch (e) {}
+      }
+      if (!nativeDet && !wasmDet) throw new Error('NO_ENGINE');
+    });
+    return engineReady;
+  }
+  // our own label first, then whatever else was seen (so a wrong code gets a clear message)
+  function pickBest(list) {
+    var other = '';
+    for (var i = 0; i < (list || []).length; i++) {
+      var v = String(list[i].rawValue || '').trim();
+      if (!v || v.length > 300) continue;
+      if (S.decode(v)) return v;
+      other = other || v;
+    }
+    return other;
+  }
+  function readCanvas(cv) {
+    var viaWasm = function () { return wasmDet ? wasmDet.detect(cv).then(pickBest).catch(function () { return ''; }) : Promise.resolve(''); };
+    if (!nativeDet) return viaWasm();
+    return nativeDet.detect(cv).then(function (l) { var v = pickBest(l); return v || viaWasm(); }).catch(viaWasm);
+  }
+
+  // ---------- camera
+  var canvas = document.createElement('canvas');
+  var ctx = canvas.getContext('2d');
+  var stream = null, track = null, raf = 0, busy = false, lastTry = 0;
+  function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('startMsg').textContent = 'This browser cannot open the camera. On iPhone use Safari, on Android use Chrome. You can still use Scan from photo or type the number.';
+      return;
+    }
+    $('startMsg').textContent = 'Opening the camera...';
+    initEngine().then(function () {
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    }).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      var v = $('video'); v.srcObject = s;
+      return v.play().catch(function () {});
+    }).then(function () {
+      state.camOn = true;
+      $('startPane').style.display = 'none'; $('stopBtn').hidden = false;
+      try {
+        var caps = track.getCapabilities ? track.getCapabilities() : {};
+        if (caps.torch) $('torchBtn').hidden = false;
+        if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+      } catch (e) {}
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
+      cancelAnimationFrame(raf); loop();
+    }).catch(function (err) {
+      var s = String((err && (err.name || err.message)) || err || '');
+      var msg = 'The camera did not open. ';
+      if (/NO_ENGINE/.test(s)) msg = 'The scanner did not load. Check the internet and reload the page. ';
+      else if (/NotAllowed|Permission/i.test(s)) msg += 'Camera permission was refused. Allow the camera for this site in the browser settings, then tap Start camera again. ';
+      else if (/NotFound/i.test(s)) msg += 'No camera was found on this device. ';
+      else if (/NotReadable/i.test(s)) msg += 'Another app is using the camera. Close it and try again. ';
+      else msg += s + ' ';
+      $('startMsg').textContent = msg + 'You can still use Scan from photo or type the number.';
+      $('startPane').style.display = 'flex';
+    });
+  }
+  function stopCamera() {
+    cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null; track = null; state.camOn = false; state.torch = false; $('video').srcObject = null;
+    $('startPane').style.display = 'flex'; $('startMsg').textContent = 'Camera is off.';
+    $('stopBtn').hidden = true; $('torchBtn').hidden = true; $('torchBtn').textContent = 'Light on';
+  }
+  function loop() {
+    raf = requestAnimationFrame(loop);
+    var now = performance.now();
+    if (busy || !stream || now - lastTry < (nativeDet ? 120 : 220)) return;
+    var v = $('video'); if (!v.videoWidth || !v.clientWidth) return;
+    lastTry = now; busy = true;
+    // the part of the camera picture that is visible on the page, then a square a little larger than the box
+    var sc = Math.max(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight);
+    var visW = v.clientWidth / sc, visH = v.clientHeight / sc;
+    var side = Math.round(Math.min(visW * 0.78, visH * 0.96));
+    var sx = Math.round((v.videoWidth - side) / 2), sy = Math.round((v.videoHeight - side) / 2);
+    var k = Math.min(1, 1100 / side);
+    canvas.width = Math.round(side * k); canvas.height = Math.round(side * k);
+    ctx.drawImage(v, sx, sy, side, side, 0, 0, canvas.width, canvas.height);
+    readCanvas(canvas).then(function (code) { if (code) onCode(code); })
+      .catch(function () {}).then(function () { busy = false; });
+  }
+  function onCode(code) {
+    var now = Date.now();
+    if (code === state.lastCode && now - state.lastAt < 4000) { state.lastAt = now; return; }
+    if (now - state.lastAt < 900) return;
+    state.lastCode = code; state.lastAt = now;
+    var box = $('cam'); box.classList.add('flash'); setTimeout(function () { box.classList.remove('flash'); }, 350);
+    submit(code, 'camera');
+  }
+
+  // ---------- photo fallback and self test
+  function scanPhoto(file, testOnly) {
+    showResult('', testOnly ? 'SELF TEST' : 'Reading photo...', '', '', '');
+    var fail = function (why) {
+      if (testOnly) { showResult('warn', 'SELF TEST FAILED', '', '', String(why || 'The sample label was not read.')); return; }
+      showResult('warn', 'NO CODE FOUND', '', '', 'Take the photo closer, with the square code straight and well lit, or type the packet number.'); beep(300, 250);
+    };
+    initEngine().then(function () { return createImageBitmap(file); }).then(function (bmp) {
+      var k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return readCanvas(c);
+    }).then(function (code) {
+      if (testOnly) {
+        var d = S.decode(code);
+        if (!d) return fail();
+        showResult('ok', 'SELF TEST PASSED', designLine(d.design, d.single, d.colour), labelText(d),
+          'Reader used: ' + (nativeDet ? 'phone reader' : 'page reader') +
+          ' \u00b7 Camera allowed: ' + ((navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? 'yes' : 'no') +
+          ' \u00b7 Sheet link: ' + (S.apiUrl() ? 'set' : 'not set'));
+        return;
+      }
+      if (code) submit(code, 'photo'); else fail();
+    }).catch(function (e) { fail(e && e.message); });
+  }
+  $('photo').addEventListener('change', function () {
+    var f = this.files && this.files[0]; this.value = '';
+    if (f) scanPhoto(f, false);
+  });
+  function selfTest() {
+    showResult('', 'SELF TEST', '', 'Reading a stored sample label...', '');
+    fetch('selftest.png').then(function (r) { return r.blob(); })
+      .then(function (b) { scanPhoto(new File([b], 'selftest.png', { type: 'image/png' }), true); })
+      .catch(function () { showResult('warn', 'SELF TEST FAILED', '', '', 'The sample picture did not load.'); });
+  }
+
+  // ---------- events
+  [].forEach.call(document.querySelectorAll('.modes button'), function (b) {
+    b.addEventListener('click', function () { setMode(b.dataset.mode); showResult('', 'Ready', '', MODES[b.dataset.mode].ready, ''); });
+  });
+  [].forEach.call(document.querySelectorAll('#condRow button'), function (b) { b.addEventListener('click', function () { setCond(b.dataset.cond); }); });
+  $('startBtn').addEventListener('click', startCamera);
+  $('stopBtn').addEventListener('click', stopCamera);
+  $('torchBtn').addEventListener('click', function () {
+    if (!track) return;
+    state.torch = !state.torch;
+    track.applyConstraints({ advanced: [{ torch: state.torch }] }).catch(function () {});
+    this.textContent = state.torch ? 'Light off' : 'Light on';
+  });
+  $('manual').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var inp = $('manualInput'), v = inp.value.trim();
+    if (!v) return;
+    inp.value = '';
+    if (v.indexOf('|') < 0) inp.blur();      // a scanner gun keeps the box active for the next scan
+    submit(v, v.indexOf('|') >= 0 ? 'scanner' : 'typed');
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { pump(); if (stream && $('video').paused) $('video').play().catch(function () {}); }
+  });
+  window.addEventListener('online', pump);
+
+  // name dialog
+  function refreshWho() { var n = S.get(LS.name); $('whoBtn').textContent = n || 'Set name'; }
+  function openDlg() {
+    $('nameInput').value = S.get(LS.name);
+    $('dlgInfo').textContent = (S.apiUrl() ? 'Linked to the Google Sheet.' : 'Not linked to the Google Sheet yet.') + (state.queue.length ? ' Waiting to save: ' + state.queue.length + '.' : '');
+    var d = $('dlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  function closeDlg() { var d = $('dlg'); if (d.close) d.close(); else d.removeAttribute('open'); }
+  $('whoBtn').addEventListener('click', openDlg);
+  $('dlgCancel').addEventListener('click', closeDlg);
+  $('dlgSave').addEventListener('click', function () { S.set(LS.name, $('nameInput').value.trim().slice(0, 30)); refreshWho(); closeDlg(); });
+
+  // ---------- start
+  setMode(state.mode); drawLocations(); refreshWho(); renderHist();
+  showResult('', 'Ready', '', MODES[state.mode].ready, '');
+  if (!S.apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; }
+  else {
+    S.loadMaster().then(function (r) {
+      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; drawLocations(); pump(); }
+      else if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); $('net').textContent = 'Blocked'; }
+      else $('net').textContent = 'Sheet not answering';
+    }).catch(function () { $('net').textContent = 'No internet'; });
+  }
+  if (/[?&]selftest=1/.test(location.search)) selfTest();
+  else if (!S.get(LS.name)) setTimeout(openDlg, 400);
+})();
+</script>
+</body>
+</html>
