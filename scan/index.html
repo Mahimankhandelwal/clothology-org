@@ -195,7 +195,7 @@
   </div>
 
   <form class="manual" id="manual" autocomplete="off">
-    <input id="manualInput" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Or type the number" aria-label="Type the tracking number">
+    <input id="manualInput" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Type the number or use a handheld scanner" aria-label="Type the tracking number, or scan it with a handheld scanner">
     <button type="submit">Save</button>
   </form>
 
@@ -349,6 +349,7 @@
   var unlocked = false;
   function lockPage(msg, err, canType) {
     unlocked = false; re.items = []; re.loaded = false; try { renderRe(); } catch (e) {}
+    try { lkClear(); } catch (e) {}
     try { if (state.camOn) stopCamera(); } catch (e) {}
     try { var d = $('dlg'); if (d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } } catch (e) {}
     try { var d2 = $('rmDlg'); if (d2.open) { if (d2.close) d2.close(); else d2.removeAttribute('open'); } } catch (e) {}
@@ -374,7 +375,7 @@
   function tryUnlock(pw) {
     $('lockBtn').disabled = true; $('lockBtn').textContent = 'Checking...'; $('lockErr').textContent = '';
     post({ action: 'ping', key: pw }).then(function (r) {
-      if (r && r.ok) { set(LS.key, pw); unlockPage(); $('net').textContent = 'Linked to sheet'; pump(); loadRe(); return; }
+      if (r && r.ok) { set(LS.key, pw); unlockPage(); $('net').textContent = 'Linked to sheet'; pump(); loadRe(); lkLoad(true); return; }
       if (r && r.error === 'NO_PASSWORD_SET') { lockPage(r.message, '', false); return; }
       lockPage('', r && r.error === 'BAD_TEAM_CODE' ? 'Wrong password.' : 'The sheet did not answer. Try again.');
     }).catch(function (e) {
@@ -419,10 +420,24 @@
     if (!code) return;
     var item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: code, mode: state.mode,
                  cond: state.mode === 'return' ? state.cond : '', by: get(LS.name), t: timeNow(), via: via || 'camera' };
+    var loc = null;
+    try { if (unlocked) loc = lkCheck(item.mode, code); } catch (e) { loc = null; }
+    if (loc) { item.loc = loc.status; if (loc.added) item.la = 1; }
     state.hist.unshift({ id: item.id, code: code, mode: item.mode, t: item.t, kind: '', text: '' });
     saveHist();
     state.queue.push(item); saveQueue();
-    showResult('', 'Saving...', code, '');
+    if (loc) {
+      // shown at once; the sheet confirms it in the background
+      var v = viewOf(item, loc);
+      if (item.mode === 'packing' || item.mode === 'cancel') {
+        var wasPri = reDrop(code, loc.orderId);
+        if (wasPri && item.mode === 'packing' && v.kind === 'ok') v.det = 'PRIORITY order (reattempt) packed.' + (v.det ? '\n' + v.det : '');
+      }
+      mark(item.id, v.kind, v.text);
+      showResult(v.kind, loc.status, code, v.det); cardId = item.id;
+      if (!loc.duplicate) offerUndo(item.id); else offerRemoveSaved(item.mode, code);
+      sound(v.kind);
+    } else { showResult('', 'Saving...', code, ''); cardId = item.id; }
     if (state.mode === 'return') setCond('Good');
     pump();
   }
@@ -436,34 +451,40 @@
         if (!r || !r.ok) {
           if (refused(r)) { state.sending = false; $('net').textContent = 'Locked'; mark(item.id, '', 'waiting for the password'); return; }
           state.queue.shift(); saveQueue();
+          if (item.la) lkDel(item.mode, K(item.code));
           mark(item.id, 'warn', (r && r.message) || 'Not saved');
-          showResult('warn', 'NOT SAVED', item.code, (r && r.message) || 'The sheet refused this scan.');
+          showResult('warn', 'NOT SAVED', item.code, (r && r.message) || 'The sheet refused this scan.'); cardId = item.id;
           beep(220, 350); buzz([120, 80, 120]);
         } else {
           state.queue.shift(); saveQueue();
           banner('');
-          var kind = kindOf(r.status), det = detailText(r);
-          if (r.duplicate) det = 'Already scanned' + (r.firstScanAt ? ' at ' + r.firstScanAt : '') + (r.firstScanBy ? ' by ' + r.firstScanBy : '') + (det ? '\n' + det : '');
-          else if (kind === 'warn') {
-            if (item.mode === 'return') det = 'Saved. No order found for this number yet.';
-            else if (item.mode === 'cancel' && String(r.status).indexOf('PACKED') >= 0) det = 'Saved as cancelled. This parcel was never scanned as packed.' + (det ? '\n' + det : '');
-            else det = 'Saved, but this number is not in the labels. Check the parcel.';
-          }
-          else if (item.mode === 'cancel' && kind === 'ok') det = 'Marked as cancelled, not picked up.' + (det ? '\n' + det : '');
+          var vw = viewOf(item, r), kind = vw.kind, det = vw.det;
+          var had = item.loc || '', same = !!had && had.toUpperCase() === String(r.status || '').toUpperCase();
           if (item.mode === 'packing' || item.mode === 'cancel') {
             var wasPri = reDrop(item.code, r.orderId);
-            if (wasPri && item.mode === 'packing' && kind === 'ok') det = 'PRIORITY order (reattempt) packed.' + (det ? '\n' + det : '');
+            if (!had && wasPri && item.mode === 'packing' && kind === 'ok') det = 'PRIORITY order (reattempt) packed.' + (det ? '\n' + det : '');
           }
           var hi = histItem(item.id); if (hi) hi.saved = !r.duplicate;
-          mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
-          if (item.mode === state.mode) {
-            showResult(kind, r.status || 'SAVED', item.code, det);
+          mark(item.id, kind, (had && !same ? 'CORRECTED - ' : '') + vw.text);
+          if (lk.ready) { lkAdd(item.mode, K(item.code)); lk.recent.push({ m: item.mode, k: K(item.code), t: Date.now() }); if (lk.recent.length > 300) lk.recent.shift(); }
+          if (typeof r.todayCount === 'number' && item.mode === state.mode) $('count').textContent = r.todayCount;
+          if (!had) {
+            // no instant result was shown for this scan: show the sheet's answer now
+            if (item.mode === state.mode) {
+              showResult(kind, r.status || 'SAVED', item.code, det); cardId = item.id;
+              if (!r.duplicate) offerUndo(item.id); else offerRemoveSaved(item.mode, item.code);
+            }
+            sound(kind);
+          } else if (same) {
+            // the sheet agrees with what the phone showed: only add the details the sheet knows
+            if (r.duplicate && cardId === item.id) { showResult(kind, r.status, item.code, det); cardId = item.id; offerRemoveSaved(item.mode, item.code); }
+          } else {
+            // the sheet says something else than the phone showed (another phone scanned it, or the list was old)
+            showResult(kind, r.status || 'SAVED', item.code, 'CORRECTION. The phone first showed ' + had + ', the sheet says ' + (r.status || 'SAVED') + '.' + (det ? '\n' + det : '')); cardId = item.id;
             if (!r.duplicate) offerUndo(item.id); else offerRemoveSaved(item.mode, item.code);
-            if (typeof r.todayCount === 'number') $('count').textContent = r.todayCount;
+            beep(300, 250); setTimeout(function () { beep(300, 250); }, 330); setTimeout(function () { beep(300, 450); }, 660); buzz([300, 100, 300, 100, 300]);
+            lkLoad(true);
           }
-          if (kind === 'ok') { beep(1200, 90); buzz(60); }
-          else if (kind === 'dup') { beep(300, 400); buzz([200, 100, 200]); }
-          else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
         }
         $('net').textContent = 'Linked to sheet';
         state.sending = false; pump();
@@ -471,14 +492,106 @@
       .catch(function () {
         state.sending = false;
         $('net').textContent = 'No internet, ' + state.queue.length + ' waiting';
-        mark(item.id, '', 'waiting for internet');
-        showResult('', 'WAITING', item.code, 'No internet. The scan is kept on this phone and will be saved when the connection is back.');
+        if (item.loc) {
+          // the result is already on screen; only say that saving is waiting
+          var wh = histItem(item.id); if (wh && !/waiting for internet/.test(wh.text || '')) { wh.text = (wh.text || '') + ' (waiting for internet)'; saveHist(); }
+          banner('No internet. Scans are kept on this phone and are saved when the connection is back.');
+        } else {
+          mark(item.id, '', 'waiting for internet');
+          showResult('', 'WAITING', item.code, 'No internet. The scan is kept on this phone and will be saved when the connection is back.'); cardId = item.id;
+        }
         setTimeout(pump, 5000);
       });
   }
   // ---------- reattempt list (label downloaded, not packed). Kept in memory only, never stored on the phone.
   var re = { items: [], total: 0, loaded: false, loading: false, time: '' };
   var dl = { busy: false, lib: null, files: {}, order: [] };
+
+  // ---------- instant results
+  // After unlock the page loads the label list and the numbers already scanned, and keeps them in memory only
+  // (nothing of it is stored on the phone). A scan is checked against that list at once, then saved to the sheet
+  // in the background. The sheet stays the record: when it answers differently, the phone shows a correction.
+  var lk, cardId = '';
+  function lkClear() { lk = { ready: false, loading: false, again: false, off: false, v: '', at: 0, orders: [], byAwb: {}, byOrd: {}, byAlt: {},
+                          codes: { packing: {}, 'return': {}, cancel: {} }, hit: { packing: {}, 'return': {}, cancel: {} }, recent: [] }; }
+  lkClear();
+  function K(s) { return String(s == null ? '' : s).replace(/\s+/g, '').toUpperCase(); }
+  function lkFind(key) {
+    var i = lk.byAwb[key]; if (i === undefined) i = lk.byOrd[key]; if (i === undefined) i = lk.byAlt[key];
+    return i === undefined ? -1 : i;
+  }
+  function lkAdd(mode, key) {
+    if (!key || !lk.codes[mode] || lk.codes[mode][key]) return false;
+    lk.codes[mode][key] = 1;
+    var i = lkFind(key); if (i >= 0) lk.hit[mode][i] = (lk.hit[mode][i] || 0) + 1;
+    return true;
+  }
+  function lkDel(mode, key) {
+    lk.recent = lk.recent.filter(function (x) { return !(x.m === mode && x.k === key); });
+    if (!key || !lk.codes[mode] || !lk.codes[mode][key]) return;
+    delete lk.codes[mode][key];
+    var i = lkFind(key);
+    if (i >= 0 && lk.hit[mode][i]) { lk.hit[mode][i]--; if (!lk.hit[mode][i]) delete lk.hit[mode][i]; }
+  }
+  function lkBuild(r, startedAt) {
+    var recent = lk.recent.filter(function (x) { return x.t >= startedAt; });
+    lkClear();
+    lk.orders = r.orders || []; lk.v = r.v || ''; lk.recent = recent;
+    lk.orders.forEach(function (o, i) {
+      var a = K(o[0]), b = K(o[1]), c = K(o[2]);
+      if (a && lk.byAwb[a] === undefined) lk.byAwb[a] = i;
+      if (b && lk.byOrd[b] === undefined) lk.byOrd[b] = i;
+      if (c && lk.byAlt[c] === undefined) lk.byAlt[c] = i;
+    });
+    ['packing', 'return', 'cancel'].forEach(function (m) { ((r.scans || {})[m] || []).forEach(function (c) { lkAdd(m, K(c)); }); });
+    // scans of this phone that the sheet did not have yet when it made the list
+    state.queue.forEach(function (q) { lkAdd(q.mode, K(q.code)); });
+    recent.forEach(function (x) { lkAdd(x.m, x.k); });
+    lk.ready = true;
+  }
+  function lkLoad(force) {
+    if (!unlocked || !apiUrl()) return;
+    if (lk.loading) { if (force) lk.again = true; return; }
+    lk.loading = true;
+    var startedAt = Date.now(), mine = lk;
+    post({ action: 'lookup', v: force ? '' : lk.v, key: get(LS.key) }, 60000).then(function (r) {
+      if (mine !== lk && !unlocked) return;
+      lk.loading = false;
+      if (r && r.ok) { if (!r.same) lkBuild(r, startedAt); lk.at = Date.now(); lk.off = false; }
+      else if (refused(r)) return;
+      else lk.off = true;   // the sheet could not send the list: results come from the sheet, as before
+      if (lk.again) { lk.again = false; lkLoad(true); }
+    }).catch(function () { lk.loading = false; });
+  }
+  // What the sheet will say about this scan, worked out on the phone. Returns null when the list is not loaded.
+  function lkCheck(mode, code) {
+    var key = K(code);
+    if (!lk.ready || !key || key.length > 80 || !lk.codes[mode]) return null;
+    var i = lkFind(key), o = i >= 0 ? lk.orders[i] : null, exact = !!lk.codes[mode][key], status;
+    if (exact || (i >= 0 && lk.hit[mode][i])) status = 'DUPLICATE SCAN';
+    else if (i < 0) status = mode === 'return' ? 'NOT MATCHED YET' : 'NOT IN LABELS';
+    else if (mode === 'cancel' && !lk.hit.packing[i]) status = 'NOT SCANNED AS PACKED';
+    else status = 'OK';
+    var added = exact ? false : lkAdd(mode, key);
+    return { ok: true, duplicate: exact, added: added, status: status, seller: o ? o[3] : '', marketplace: o ? o[4] : '', courier: o ? o[5] : '',
+             orderId: o ? o[1] : '', sku: o ? o[6] : '', pieces: o ? o[7] : '' };
+  }
+  function viewOf(item, r) {
+    var kind = kindOf(r.status), det = detailText(r);
+    if (r.duplicate) det = 'Already scanned' + (r.firstScanAt ? ' at ' + r.firstScanAt : '') + (r.firstScanBy ? ' by ' + r.firstScanBy : '') + (det ? '\n' + det : '');
+    else if (kind === 'warn') {
+      if (item.mode === 'return') det = 'Saved. No order found for this number yet.';
+      else if (item.mode === 'cancel' && String(r.status).indexOf('PACKED') >= 0) det = 'Saved as cancelled. This parcel was never scanned as packed.' + (det ? '\n' + det : '');
+      else det = 'Saved, but this number is not in the labels. Check the parcel.';
+    }
+    else if (item.mode === 'cancel' && kind === 'ok') det = 'Marked as cancelled, not picked up.' + (det ? '\n' + det : '');
+    return { kind: kind, det: det, text: r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : '') };
+  }
+  function sound(kind) {
+    if (kind === 'ok') { beep(1200, 90); buzz(60); }
+    else if (kind === 'dup') { beep(300, 400); buzz([200, 100, 200]); }
+    else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
+  }
   function pagesOf(x) { return String(x.pages || '').split(',').map(function (s) { return parseInt(s, 10); }).filter(function (n) { return n >= 1; }); }
   function hasLabel(x) { return !!(x.file && pagesOf(x).length); }
   function reSorted() {
@@ -706,14 +819,14 @@
         if (failed.length) msg += '\nNOT loaded, tell the owner: ' + failed.join('; ');
         if (notPdf) msg += '\n' + notPdf + (notPdf === 1 ? ' file in the folder is not a PDF and was not read.' : ' files in the folder are not PDFs and were not read.');
         fetchInfo(msg + '\n' + timeNow(), failed.length ? 'bad' : 'good');
-        if (done.parcels) { beep(1200, 90); loadRe(); }
+        if (done.parcels) { beep(1200, 90); loadRe(); lkLoad(true); }
       })
       .catch(function (e) {
         if (e && e.message === 'LOCKED') { fetchInfo(''); return; }
         var m = (e && e.message) || '';
         var net = !m || /abort|fetch|network|load failed/i.test(m);
         fetchInfo((net ? 'No internet or the sheet did not answer. ' : m + ' ') + (done.files ? 'Loaded so far: ' + done.parcels + ' parcels from ' + done.files + ' files. ' : '') + 'Tap the button again to continue.', 'bad');
-        if (done.parcels) loadRe();
+        if (done.parcels) { loadRe(); lkLoad(true); }
       })
       .then(function () { fetching = false; $('fetchBtn').disabled = false; });
   }
@@ -734,7 +847,7 @@
       .then(function (r) {
         if (r && r.ok) {
           state.hist.forEach(function (h) { if (h.mode === mode && String(h.code).toUpperCase() === code && !h.removed) { h.removed = true; h.saved = false; h.kind = ''; h.text = 'REMOVED'; } });
-          saveHist();
+          saveHist(); lkDel(mode, K(code)); lkLoad(true);
           showResult('', 'REMOVED', code, 'This scan was taken out of the ' + MODES[mode].name + ' list in the sheet.');
           if (typeof r.todayCount === 'number' && mode === state.mode) $('count').textContent = r.todayCount;
           $('net').textContent = 'Linked to sheet'; beep(500, 120);
@@ -765,16 +878,18 @@
     if (inQueue(id)) {
       // Not in the sheet yet: just drop it from the waiting list.
       if (state.sending && state.queue.length && state.queue[0].id === id) { showResult('warn', 'WAIT', h.code, 'This scan is being saved right now. Try Remove again in a moment.'); return; }
+      var qi = null; state.queue.forEach(function (q) { if (q.id === id) qi = q; });
       state.queue = state.queue.filter(function (q) { return q.id !== id; }); saveQueue();
-      doneRemoved(h);
+      if (qi && qi.la) lkDel(h.mode, K(h.code));
+      doneRemoved(h); lkLoad(true);
       return;
     }
     showResult('', 'Removing...', h.code, '');
     post({ action: 'remove', mode: h.mode, code: h.code, by: get(LS.name), key: get(LS.key) })
       .then(function (r) {
-        if (r && r.ok) { doneRemoved(h, r.todayCount); $('net').textContent = 'Linked to sheet'; return; }
+        if (r && r.ok) { lkDel(h.mode, K(h.code)); doneRemoved(h, r.todayCount); $('net').textContent = 'Linked to sheet'; lkLoad(true); return; }
         if (refused(r)) return;
-        if (r && r.error === 'NOT_FOUND') { doneRemoved(h); showResult('', 'REMOVED', h.code, 'This scan was not in the sheet any more.'); return; }
+        if (r && r.error === 'NOT_FOUND') { lkDel(h.mode, K(h.code)); doneRemoved(h); showResult('', 'REMOVED', h.code, 'This scan was not in the sheet any more.'); lkLoad(true); return; }
         showResult('warn', 'NOT REMOVED', h.code, (r && r.message) || 'The sheet did not remove this scan. Try again.');
       })
       .catch(function () { showResult('warn', 'NOT REMOVED', h.code, 'No internet. The scan is still in the sheet. Try Remove again when the connection is back.'); });
@@ -949,16 +1064,45 @@
     track.applyConstraints({ advanced: [{ torch: state.torch }] }).catch(function () {});
     this.textContent = state.torch ? 'Light off' : 'Light on';
   });
-  $('manual').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var inp = $('manualInput'), v = inp.value.trim();
+  // A handheld scanner (USB or Bluetooth) types the number like a keyboard and presses Enter.
+  // It types much faster than a person, which is how the page tells the two apart.
+  var keyTimes = [];
+  function fastTyping() {
+    if (keyTimes.length < 5) return false;
+    return (keyTimes[keyTimes.length - 1] - keyTimes[0]) / (keyTimes.length - 1) < 60;
+  }
+  function sendTyped() {
+    var inp = $('manualInput'), v = inp.value.trim(), scanner = fastTyping();
+    keyTimes = [];
     if (!v) return;
-    inp.value = ''; inp.blur();
-    submit(v.toUpperCase(), 'typed');
+    inp.value = '';
+    // After a scanner, or on a computer, the box stays ready for the next parcel. After typing on a phone the keyboard is put away.
+    var keep = scanner || (window.matchMedia && window.matchMedia('(pointer: fine)').matches);
+    if (keep) inp.focus(); else inp.blur();
+    submit(v.toUpperCase(), scanner ? 'scanner' : 'typed');
+  }
+  $('manual').addEventListener('submit', function (e) { e.preventDefault(); sendTyped(); });
+  $('manualInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Tab' && this.value.trim()) { e.preventDefault(); sendTyped(); return; }   // some scanners end with Tab
+    if (e.key && e.key.length === 1) keyTimes.push(Date.now());
+    if (keyTimes.length > 60) keyTimes.shift();
+  });
+  $('manualInput').addEventListener('input', function () { if (!this.value) keyTimes = []; });
+  // Keys pressed while no box is selected belong to the scanner: put them in the number box.
+  document.addEventListener('keydown', function (e) {
+    if (!unlocked || e.ctrlKey || e.metaKey || e.altKey || !e.key || e.key.length !== 1 || e.key === ' ') return;
+    var t = e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (document.querySelector('dialog[open]')) return;
+    var inp = $('manualInput');
+    e.preventDefault();
+    if (!inp.value) keyTimes = [];
+    inp.value += e.key; keyTimes.push(Date.now()); inp.focus();
   });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') { pump(); if (stream && $('video').paused) $('video').play().catch(function () {}); }
+    if (document.visibilityState === 'visible') { pump(); if (stream && $('video').paused) $('video').play().catch(function () {}); if (Date.now() - lk.at > 60000) lkLoad(false); }
   });
+  setInterval(function () { if (unlocked && document.visibilityState === 'visible') lkLoad(false); }, 120000);
   window.addEventListener('online', pump);
 
   // name dialog
@@ -1013,7 +1157,7 @@
     // and let the sheet confirm the password. If the sheet refuses it, the page locks again.
     unlockPage();
     post({ action: 'ping', key: get(LS.key) }).then(function (r) {
-      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); loadRe(); }
+      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); loadRe(); lkLoad(true); }
       else if (!refused(r)) $('net').textContent = 'Sheet not answering';
     }).catch(function () { $('net').textContent = 'No internet'; });
   }
