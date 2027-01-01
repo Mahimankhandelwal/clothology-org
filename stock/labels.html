@@ -110,7 +110,7 @@
       </label>
       <label class="f" id="supWrap"><span>Bought from (kept as a secret code on the label)</span><select id="supplier"></select></label>
       <label class="f" id="dateWrap"><span>Buy date</span><input type="date" id="buyDate"></label>
-      <label class="f"><span>Kept in</span><select id="location"></select></label>
+      <label class="f" id="locWrap"><span>Kept in</span><select id="location"></select></label>
     </div>
     <label class="check"><input type="checkbox" id="receiveNow"><span id="receiveText">Add these packets to stock now, without scanning each one IN. Leave this off if the team will scan every packet IN after sticking the label.</span></label>
   </section>
@@ -194,7 +194,9 @@
     (m.suppliers || []).forEach(function (s) { if (s[0] !== 'V00' && s[2]) sup.appendChild(new Option(s[1], s[0])); });
     sup.value = keepS;
     var loc = $('location'), keepL = loc.value || S.get(K.loc); loc.textContent = '';
-    (m.locations || ['Godown', 'RACK']).forEach(function (n) { loc.appendChild(new Option(n, n)); });
+    var places = (m.locations && m.locations.length) ? m.locations : ['Warehouse'];
+    places.forEach(function (n) { loc.appendChild(new Option(n, n)); });
+    $('locWrap').style.display = places.length > 1 ? '' : 'none';     // one central inventory: nothing to choose
     if (keepL) loc.value = keepL; if (!loc.value) loc.selectedIndex = 0;
     $('qtyInput').max = m.maxQty || 500;
   }

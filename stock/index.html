@@ -165,11 +165,15 @@
   };
 
   // ---------- UI helpers
-  function locations() { var m = S.getMaster(); return (m && m.locations && m.locations.length) ? m.locations : ['Godown', 'RACK']; }
+  // One place only (central inventory) means the page never asks where a packet is kept.
+  function locations() { var m = S.getMaster(); return (m && m.locations && m.locations.length) ? m.locations : ['Warehouse']; }
+  function showLocRow() { $('locRow').className = 'opts' + (locations().length > 1 && (state.mode === 'IN' || state.mode === 'RETURN') ? ' show' : ''); }
   function drawLocations() {
     var row = $('locRow'), list = locations();
     [].slice.call(row.querySelectorAll('button')).forEach(function (b) { row.removeChild(b); });
     if (list.indexOf(state.loc) < 0) state.loc = list[0];
+    showLocRow();
+    if (list.length < 2) return;
     list.forEach(function (name) {
       var b = document.createElement('button'); b.type = 'button'; b.textContent = name;
       b.setAttribute('aria-pressed', String(name === state.loc));
@@ -183,7 +187,7 @@
     $('title').textContent = MODES[m].title;
     var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = MODES[m].color;
     [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
-    $('locRow').className = 'opts' + (m === 'IN' || m === 'RETURN' ? ' show' : '');
+    showLocRow();
     $('condRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
     $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : 'Save';
     setCond('Good');
@@ -248,7 +252,7 @@
     var l2 = 'Packet ' + r.packet + (r.sku ? ' \u00b7 SKU ' + r.sku : '');
     var from = r.supplier && r.supplierCode !== 'V00' ? r.supplier : '';
     var l3 = r.type === 'OPENING STOCK' && !r.buyDate ? 'Opening stock' : ((r.buyDate ? 'Bought ' + r.buyDate : '') + (from ? (r.buyDate ? ' from ' : 'From ') + from : ''));
-    var l4 = typeof r.stock === 'number' ? 'In stock now: ' + r.stock + (r.reorder ? '  (re-order level ' + r.reorderLevel + ')' : '') + (r.location && r.packetStatus === 'IN STOCK' ? '  \u00b7 ' + r.location : '') : '';
+    var l4 = typeof r.stock === 'number' ? 'In stock now: ' + r.stock + (r.reorder ? '  (re-order level ' + r.reorderLevel + ')' : '') + (r.location && r.packetStatus === 'IN STOCK' && locations().length > 1 ? '  \u00b7 ' + r.location : '') : '';
     return [l1, l2, l3, l4].filter(Boolean).join('\n');
   }
   function shortName(sku) { var c = S.labelCode(sku); return 'Design ' + c.design + (c.single ? ' Single' : ''); }
