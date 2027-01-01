@@ -29,6 +29,7 @@
   .opts button { flex:1; padding:10px 4px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); }
   .opts button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
   #reasonRow button { font-size:14px; padding:10px 2px; }
+  .result .msg.alert { background:#ffe2b8; color:#8a3c00; padding:9px 11px; border-radius:9px; margin-top:9px; }
   .cam { position:relative; background:#0d1117; border-radius:14px; overflow:hidden; aspect-ratio:4/3; }
   .cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
   .cam .band { position:absolute; left:50%; top:50%; width:62%; aspect-ratio:1/1; transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.9); border-radius:14px;
@@ -99,10 +100,15 @@
 
   <div class="opts" id="locRow" role="group" aria-label="Where the packet is kept"><span>Kept in</span></div>
   <div class="opts" id="reasonRow" role="group" aria-label="Why the stock is going out">
-    <span>Going for</span>
-    <button type="button" data-reason="Sale" aria-pressed="true">Online order</button>
+    <span>Going to</span>
+    <button type="button" data-reason="Sale" aria-pressed="true">Dispatch hall</button>
     <button type="button" data-reason="Offline bill" aria-pressed="false">Offline bill</button>
     <button type="button" data-reason="Myntra SOR" aria-pressed="false">Myntra SOR</button>
+  </div>
+  <div class="opts" id="fromRow" role="group" aria-label="Where the packet came back from">
+    <span>Back from</span>
+    <button type="button" data-from="customer" aria-pressed="true">Customer</button>
+    <button type="button" data-from="hall" aria-pressed="false">Dispatch hall</button>
   </div>
   <div class="opts" id="condRow" role="group" aria-label="Condition of the returned packet">
     <span>Condition</span>
@@ -164,7 +170,7 @@
   var S = window.Stock, LS = S.LS;
   var K = { mode: 'stock.mode', loc: 'stock.loc', hist: 'stock.hist', queue: 'stock.queue' };
   var MODES = { IN: { title: 'Stock IN', color: '#1c6b3a', ready: 'Scan each packet as it goes into stock.' },
-                OUT: { title: 'Stock OUT', color: '#1f3864', ready: 'Scan each packet as it is picked for an order.' },
+                OUT: { title: 'Stock OUT', color: '#1f3864', ready: 'Scan each packet or bundle as it leaves the warehouse for the dispatch hall.' },
                 RETURN: { title: 'Return IN', color: '#b4531a', ready: 'Scan each returned packet.' },
                 DAMAGE: { title: 'Mark damaged', color: '#9c1f2e', ready: 'Scan a packet that is damaged. That one packet is taken out of sale stock.' },
                 OPEN: { title: 'Open a bundle', color: '#5b3a8c', ready: 'Scan the sealed bundle you are opening for the rack. Stock stays the same and its packets get their own labels.' },
@@ -173,7 +179,7 @@
 
   var state = {
     mode: (MODES[S.get(K.mode)] && S.get(K.mode) !== 'DAMAGE' && S.get(K.mode) !== 'OPEN') ? S.get(K.mode) : 'IN',      // the page never opens in Damage or Open bundle by itself
-    loc: S.get(K.loc), cond: 'Good', reason: 'Sale',
+    loc: S.get(K.loc), cond: 'Good', reason: 'Sale', from: 'customer',
     hist: S.readJSON(K.hist, []), queue: S.readJSON(K.queue, []),
     sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0
   };
@@ -204,10 +210,17 @@
     showLocRow();
     $('condRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
     $('reasonRow').className = 'opts' + (m === 'OUT' ? ' show' : '');
+    $('fromRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
     $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : m === 'DAMAGE' ? 'Mark' : m === 'OPEN' ? 'Open' : 'Save';
-    setCond('Good'); setReason('Sale');
+    setCond('Good'); setReason('Sale'); setFrom('customer');
   }
-  // why stock goes OUT: an online order (the usual case), an offline bill, or a Myntra SOR supply
+  // a return comes from a customer (the usual case) or is unsold stock sent back from the dispatch hall
+  function setFrom(v) {
+    state.from = v;
+    [].forEach.call(document.querySelectorAll('#fromRow button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.from === v)); });
+    if (state.mode === 'RETURN') $('title').textContent = v === 'hall' ? 'Back from dispatch hall' : MODES.RETURN.title;
+  }
+  // why stock goes OUT: to the dispatch hall for online orders (the usual case), an offline bill, or a Myntra SOR supply
   function setReason(v) {
     state.reason = v;
     if (state.mode === 'OUT') $('title').textContent = MODES.OUT.title + (v === 'Sale' ? '' : ': ' + v);     // the header always says what the OUT scans are for
@@ -220,7 +233,7 @@
   function showResult(kind, st, sku, det, msg) {
     $('result').className = 'result' + (kind ? ' ' + kind : '');
     $('rSt').textContent = st; $('rSku').textContent = sku || ''; $('rDet').textContent = det || ''; $('rMsg').textContent = msg || '';
-    $('rLink').hidden = true;
+    $('rLink').hidden = true; $('rMsg').className = 'msg';
   }
   function showLink(href, text) { var a = $('rLink'); a.href = href; a.textContent = text; a.hidden = false; }
   function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
@@ -234,7 +247,7 @@
       var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
       var mid = document.createElement('div');
       var c = document.createElement('div'); c.className = 'c'; c.textContent = (h.sku || (h.bundle ? 'Bundle' : 'Packet')) + '  ' + h.packet;
-      var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + (h.reason && h.reason !== 'Sale' ? ' (' + h.reason + ')' : '') + ' - ' + (h.text || 'waiting to save');
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + (h.reason && h.reason !== 'Sale' ? ' (' + h.reason + ')' : '') + (h.from === 'hall' ? ' (from dispatch hall)' : '') + ' - ' + (h.text || 'waiting to save');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
       li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
@@ -277,7 +290,8 @@
     var l3 = r.type === 'OPENING STOCK' && !r.buyDate ? 'Opening stock' : ((r.buyDate ? 'Bought ' + r.buyDate : '') + (from ? (r.buyDate ? ' from ' : 'From ') + from : ''));
     var sealed = r.bundles ? ' (' + r.bundles + (r.bundles === 1 ? ' sealed bundle, ' : ' sealed bundles, ') + (r.stock - r.bundlePcs) + ' loose)' : '';
     var l4 = typeof r.stock === 'number' ? 'In stock now: ' + r.stock + sealed + (r.reorder ? '  (re-order level ' + r.reorderLevel + ')' : '') + (r.location && r.packetStatus === 'IN STOCK' && locations().length > 1 ? '  \u00b7 ' + r.location : '') : '';
-    return [l1, l2, l3, l4].filter(Boolean).join('\n');
+    var l5 = r.hall > 0 ? 'In dispatch hall now: ' + r.hall : '';
+    return [l1, l2, l3, l4, l5].filter(Boolean).join('\n');
   }
   function shortName(sku) { var c = S.labelCode(sku); return 'Design ' + c.design + (c.single ? ' Single' : ''); }
 
@@ -295,8 +309,9 @@
     var item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: code, packet: packet, bundle: isBundle,
                  sku: d ? 'Design ' + d.design + (d.single ? ' Single' : '') + (d.bundle ? ' bundle of ' + d.qty : '') : '', mode: state.mode,
                  loc: state.loc, cond: state.mode === 'RETURN' ? state.cond : '', reason: state.mode === 'OUT' ? state.reason : '',
+                 from: state.mode === 'RETURN' ? state.from : '',
                  by: S.get(LS.name), t: timeNow(), via: via || 'camera' };
-    state.hist.unshift({ id: item.id, packet: packet, bundle: isBundle, sku: item.sku, mode: item.mode, reason: item.reason, t: item.t, kind: '', text: '' });
+    state.hist.unshift({ id: item.id, packet: packet, bundle: isBundle, sku: item.sku, mode: item.mode, reason: item.reason, from: item.from, t: item.t, kind: '', text: '' });
     saveHist();
     state.queue.push(item); saveQueue();
     showResult('', state.mode === 'CHECK' ? 'Checking...' : 'Saving...', d ? designLine(d.design, d.single, d.colour) : (isBundle ? 'Bundle ' : 'Packet ') + packet, d ? labelText(d) : '', '');
@@ -308,7 +323,7 @@
     if (!S.apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; return; }
     state.sending = true;
     var item = state.queue[0];
-    S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, reason: item.reason || '', by: item.by, id: item.id })
+    S.post({ action: 'scan', mode: item.mode, code: item.code, location: item.loc, condition: item.cond, reason: item.reason || '', from: item.from || '', by: item.by, id: item.id })
       .then(function (r) {
         if (!r || !r.ok) {
           if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); state.sending = false; $('net').textContent = 'Team code needed'; return; }
@@ -324,7 +339,11 @@
           // an opened bundle: the packets inside now need their own labels
           if (r.bundle && r.batch && r.packetStatus === 'OPENED') showLink('labels.html#batch=' + encodeURIComponent(r.batch), 'Print the ' + r.qty + ' packet labels');
           if (typeof r.todayIn === 'number') { $('tin').textContent = r.todayIn; $('tout').textContent = r.todayOut; }
-          if (kind === 'ok') { beep(1200, 90); buzz(60); }
+          if (kind === 'ok' && r.hallBefore > 0) {
+            // saved, but the dispatch hall already held this design: make the warehouse person look
+            $('rMsg').className = 'msg alert'; beep(1200, 90); setTimeout(function () { beep(500, 260); }, 180); buzz([60, 80, 160]);
+          }
+          else if (kind === 'ok') { beep(1200, 90); buzz(60); }
           else if (kind === 'dup') { beep(300, 400); buzz([200, 100, 200]); }
           else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
         }
@@ -495,6 +514,7 @@
   });
   [].forEach.call(document.querySelectorAll('#condRow button'), function (b) { b.addEventListener('click', function () { setCond(b.dataset.cond); }); });
   [].forEach.call(document.querySelectorAll('#reasonRow button'), function (b) { b.addEventListener('click', function () { setReason(b.dataset.reason); }); });
+  [].forEach.call(document.querySelectorAll('#fromRow button'), function (b) { b.addEventListener('click', function () { setFrom(b.dataset.from); }); });
   $('startBtn').addEventListener('click', startCamera);
   $('stopBtn').addEventListener('click', stopCamera);
   $('torchBtn').addEventListener('click', function () {
