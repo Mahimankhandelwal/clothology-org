@@ -68,6 +68,7 @@
   ul.hist li.empty { color:var(--muted); justify-content:center; }
   ul.hist li.gone .c, ul.hist li.gone .m { text-decoration:line-through; color:var(--muted); }
   ul.hist .rm { flex:none; font-size:13px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:8px; padding:6px 9px; }
+  .older { display:block; width:100%; margin-top:10px; font-size:14px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:10px; padding:11px; }
   .result .undo { display:none; margin-top:10px; font-size:14px; font-weight:700; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:9px; padding:9px 12px; }
   .result .undo.show { display:inline-block; }
   .note { font-size:13px; color:var(--muted); margin:10px 2px; line-height:1.4; }
@@ -154,6 +155,7 @@
 
   <div class="bar"><span>Scanned today in this mode: <b id="count">-</b></span><span id="net">Checking link...</span></div>
   <ul class="hist" id="hist"><li class="empty">No scans on this phone yet.</li></ul>
+  <button type="button" class="older" id="olderBtn">Remove an old scan by its number</button>
   <p class="note">Scan the long barcode with the tracking number on the shipping label. If the camera will not read it, use Scan from photo, or type the number and press Save.</p>
 </main>
 
@@ -176,6 +178,17 @@
   <div class="row">
     <button type="button" id="rmNo">Keep it</button>
     <button type="button" class="primary" id="rmYes" style="background:var(--dup);border-color:var(--dup)">Remove</button>
+  </div>
+</dialog>
+
+<dialog id="oldDlg">
+  <h2>Remove an old scan</h2>
+  <label for="oldInput" id="oldLabel">Tracking number to remove</label>
+  <input id="oldInput" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Type or paste the number">
+  <div class="small">Tip: you can also scan the parcel again. When it shows DUPLICATE, tap the red button under it to remove the saved scan.</div>
+  <div class="row">
+    <button type="button" id="oldNo">Close</button>
+    <button type="button" class="primary" id="oldYes" style="background:var(--dup);border-color:var(--dup)">Remove</button>
   </div>
 </dialog>
 
@@ -242,11 +255,12 @@
   function showResult(kind, st, code, det) {
     var r = $('result'); r.className = 'result' + (kind ? ' ' + kind : '');
     $('rSt').textContent = st; $('rCode').textContent = code || ''; $('rDet').textContent = det || '';
-    undoId = ''; $('rUndo').className = 'undo';
+    undoId = ''; undoCode = null; $('rUndo').className = 'undo';
   }
   // The "Wrong scan? Remove it" button under the last result.
-  var undoId = '';
-  function offerUndo(id) { undoId = id; $('rUndo').className = 'undo show'; }
+  var undoId = '', undoCode = null;
+  function offerUndo(id) { undoId = id; undoCode = null; $('rUndo').textContent = 'Wrong scan? Remove it'; $('rUndo').className = 'undo show'; }
+  function offerRemoveSaved(mode, code) { undoId = ''; undoCode = { mode: mode, code: code }; $('rUndo').textContent = 'Remove the saved scan of this parcel'; $('rUndo').className = 'undo show'; }
   function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
   function timeNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function kindOf(status) {
@@ -259,7 +273,7 @@
   function renderHist() {
     var ul = $('hist'); ul.textContent = '';
     if (!state.hist.length) { var e = document.createElement('li'); e.className = 'empty'; e.textContent = 'No scans on this phone yet.'; ul.appendChild(e); return; }
-    state.hist.slice(0, 30).forEach(function (h) {
+    state.hist.slice(0, 200).forEach(function (h) {
       var li = document.createElement('li');
       var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
       var mid = document.createElement('div');
@@ -269,7 +283,7 @@
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
       li.appendChild(dot); li.appendChild(mid); li.appendChild(t);
       if (h.removed) li.className = 'gone';
-      else if (h.saved || inQueue(h.id)) {
+      else if (h.saved || inQueue(h.id) || (h.saved === undefined && (h.kind === 'ok' || h.kind === 'warn'))) {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'rm'; b.textContent = 'Remove';
         b.setAttribute('aria-label', 'Remove scan ' + h.code);
         b.addEventListener('click', function () { askRemove(h.id); });
@@ -278,7 +292,7 @@
       ul.appendChild(li);
     });
   }
-  function saveHist() { state.hist = state.hist.slice(0, 60); set(LS.hist, JSON.stringify(state.hist)); renderHist(); }
+  function saveHist() { state.hist = state.hist.slice(0, 200); set(LS.hist, JSON.stringify(state.hist)); renderHist(); }
   function saveQueue() { set(LS.queue, JSON.stringify(state.queue)); }
   function inQueue(id) { for (var i = 0; i < state.queue.length; i++) if (state.queue[i].id === id) return true; return false; }
   function histItem(id) { for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) return state.hist[i]; return null; }
@@ -292,6 +306,7 @@
     try { if (state.camOn) stopCamera(); } catch (e) {}
     try { var d = $('dlg'); if (d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } } catch (e) {}
     try { var d2 = $('rmDlg'); if (d2.open) { if (d2.close) d2.close(); else d2.removeAttribute('open'); } } catch (e) {}
+    try { var d3 = $('oldDlg'); if (d3.open) { if (d3.close) d3.close(); else d3.removeAttribute('open'); } } catch (e) {}
     $('app').hidden = true; $('top').hidden = true; $('lock').hidden = false;
     $('lockMsg').textContent = msg || 'This page is for our dispatch and return team. Enter the team password to open it.';
     $('lockErr').textContent = err || '';
@@ -393,7 +408,7 @@
           mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
           if (item.mode === state.mode) {
             showResult(kind, r.status || 'SAVED', item.code, det);
-            if (!r.duplicate) offerUndo(item.id);
+            if (!r.duplicate) offerUndo(item.id); else offerRemoveSaved(item.mode, item.code);
             if (typeof r.todayCount === 'number') $('count').textContent = r.todayCount;
           }
           if (kind === 'ok') { beep(1200, 90); buzz(60); }
@@ -412,10 +427,36 @@
       });
   }
   // ---------- removing a wrong scan
-  var rmId = '';
+  var rmId = '', rmCode = null;
+  function askRemoveCode(mode, code) {
+    rmId = ''; rmCode = { mode: mode, code: code };
+    $('rmInfo').textContent = code + '  (' + MODES[mode].name + ')';
+    var d = $('rmDlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  // Removes the scan of this number from the sheet, whoever scanned it and whenever.
+  function removeByCode(mode, code) {
+    code = String(code || '').replace(/\s+/g, '').trim().toUpperCase();
+    if (!code) return;
+    showResult('', 'Removing...', code, '');
+    post({ action: 'remove', mode: mode, code: code, by: get(LS.name), key: get(LS.key) })
+      .then(function (r) {
+        if (r && r.ok) {
+          state.hist.forEach(function (h) { if (h.mode === mode && String(h.code).toUpperCase() === code && !h.removed) { h.removed = true; h.saved = false; h.kind = ''; h.text = 'REMOVED'; } });
+          saveHist();
+          showResult('', 'REMOVED', code, 'This scan was taken out of the ' + MODES[mode].name + ' list in the sheet.');
+          if (typeof r.todayCount === 'number' && mode === state.mode) $('count').textContent = r.todayCount;
+          $('net').textContent = 'Linked to sheet'; beep(500, 120);
+          return;
+        }
+        if (refused(r)) return;
+        if (r && r.error === 'NOT_FOUND') { showResult('warn', 'NOT FOUND', code, 'There is no scan with this number in the ' + MODES[mode].name + ' list. Check the number and the mode (Packing, Return, Cancel).'); return; }
+        showResult('warn', 'NOT REMOVED', code, (r && r.message) || 'The sheet did not remove this scan. Try again.');
+      })
+      .catch(function () { showResult('warn', 'NOT REMOVED', code, 'No internet. The scan is still in the sheet. Try again when the connection is back.'); });
+  }
   function askRemove(id) {
     var h = histItem(id); if (!h || h.removed) return;
-    rmId = id;
+    rmId = id; rmCode = null;
     $('rmInfo').textContent = h.code + '  (' + (MODES[h.mode] || MODES.packing).name + (h.t ? ', ' + h.t : '') + ')';
     var d = $('rmDlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
   }
@@ -640,9 +681,17 @@
   $('whoBtn').addEventListener('click', openDlg);
   $('dlgCancel').addEventListener('click', closeDlg);
   $('dlgSave').addEventListener('click', function () { set(LS.name, $('nameInput').value.trim().slice(0, 30)); refreshWho(); closeDlg(); });
-  $('rUndo').addEventListener('click', function () { if (undoId) askRemove(undoId); });
+  $('rUndo').addEventListener('click', function () { if (undoId) askRemove(undoId); else if (undoCode) askRemoveCode(undoCode.mode, undoCode.code); });
+  function closeOld() { var d = $('oldDlg'); if (d.close) d.close(); else d.removeAttribute('open'); }
+  $('olderBtn').addEventListener('click', function () {
+    $('oldLabel').textContent = 'Tracking number to remove from ' + MODES[state.mode].name + ' scans';
+    $('oldInput').value = '';
+    var d = $('oldDlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  });
+  $('oldNo').addEventListener('click', closeOld);
+  $('oldYes').addEventListener('click', function () { var v = $('oldInput').value.trim(); if (!v) return; closeOld(); removeByCode(state.mode, v); });
   $('rmNo').addEventListener('click', closeRm);
-  $('rmYes').addEventListener('click', function () { var id = rmId; rmId = ''; closeRm(); if (id) removeScan(id); });
+  $('rmYes').addEventListener('click', function () { var id = rmId, c = rmCode; rmId = ''; rmCode = null; closeRm(); if (id) removeScan(id); else if (c) removeByCode(c.mode, c.code); });
   $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
   $('lockForm').addEventListener('submit', function (e) {
     e.preventDefault();
