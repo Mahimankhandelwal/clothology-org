@@ -73,15 +73,34 @@
   dialog .row { display:flex; gap:8px; margin-top:16px; }
   dialog .row button { flex:1; font-size:16px; font-weight:700; padding:12px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
   dialog .row button.primary { background:var(--pack); color:#fff; border-color:var(--pack); }
+  .lock { position:fixed; inset:0; z-index:50; background:var(--pack); display:flex; align-items:center; justify-content:center; padding:20px; }
+  .lock[hidden] { display:none; }
+  .lockbox { background:#fff; border-radius:18px; padding:22px 20px; width:min(92vw,400px); box-shadow:0 12px 40px rgba(0,0,0,.3); }
+  .lockbox h2 { margin:0 0 6px; font-size:21px; }
+  .lockbox p { margin:0 0 14px; font-size:15px; color:var(--muted); line-height:1.4; }
+  .lockbox input { width:100%; font-size:18px; padding:13px; border-radius:10px; border:1px solid var(--line); color:var(--ink); }
+  .lockbox button { width:100%; margin-top:12px; font-size:17px; font-weight:700; padding:14px; border-radius:10px; border:0; background:var(--pack); color:#fff; }
+  .lockbox button[disabled] { opacity:.55; }
+  .lockbox .err { min-height:20px; margin:12px 0 0; font-size:14px; color:var(--dup); }
+  dialog .row.one { margin-top:8px; }
   dialog .small { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.4; word-break:break-all; }
 </style>
 </head>
 <body class="packing">
+<div class="lock" id="lock">
+  <form class="lockbox" id="lockForm" autocomplete="off">
+    <h2>CLOTHOLOGY team page</h2>
+    <p id="lockMsg">This page is for our dispatch and return team. Enter the team password to open it.</p>
+    <input id="lockInput" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Team password" aria-label="Team password">
+    <button type="submit" id="lockBtn">Unlock</button>
+    <div class="err" id="lockErr" aria-live="polite"></div>
+  </form>
+</div>
 <header>
   <h1 id="title">Packing scan</h1>
   <button class="who" id="whoBtn" type="button">Set name</button>
 </header>
-<main>
+<main id="app" hidden>
   <div class="banner" id="banner"></div>
 
   <div class="modes" role="group" aria-label="Scan mode">
@@ -136,6 +155,7 @@
     <button type="button" id="dlgCancel">Close</button>
     <button type="button" class="primary" id="dlgSave">Save</button>
   </div>
+  <div class="row one"><button type="button" id="dlgLock">Lock this phone (forget the password)</button></div>
 </dialog>
 
 <script src="barcode-detector.js"></script>
@@ -150,16 +170,16 @@
   function $(id) { return document.getElementById(id); }
   function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
   function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function del(k) { try { localStorage.removeItem(k); } catch (e) {} }
   function readJSON(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
 
-  // ---- settings carried in the link: #api=<connector address>&k=<team code>
+  // ---- settings carried in the link: #api=<connector address>. The password is never taken from a link.
   (function readHash() {
     var h = location.hash.replace(/^#/, '');
     if (!h) return;
     var p = new URLSearchParams(h);
-    var api = p.get('api'), k = p.get('k');
+    var api = p.get('api');
     if (api && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(api)) set(LS.api, api);
-    if (k) set(LS.key, k);
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   })();
 
@@ -223,6 +243,43 @@
   function saveHist() { state.hist = state.hist.slice(0, 60); set(LS.hist, JSON.stringify(state.hist)); renderHist(); }
   function saveQueue() { set(LS.queue, JSON.stringify(state.queue)); }
 
+  // ---------- password lock
+  // The page stays covered until the Google Sheet connector accepts the password.
+  // The connector checks the password on every scan, so removing this cover gives nothing.
+  var unlocked = false;
+  function lockPage(msg, err, canType) {
+    unlocked = false;
+    try { if (state.camOn) stopCamera(); } catch (e) {}
+    try { var d = $('dlg'); if (d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } } catch (e) {}
+    $('app').hidden = true; $('lock').hidden = false;
+    $('lockMsg').textContent = msg || 'This page is for our dispatch and return team. Enter the team password to open it.';
+    $('lockErr').textContent = err || '';
+    var on = canType !== false;
+    $('lockInput').disabled = !on; $('lockInput').hidden = !on; $('lockInput').value = '';
+    $('lockBtn').disabled = false; $('lockBtn').textContent = on ? 'Unlock' : 'Check again';
+  }
+  function unlockPage() {
+    unlocked = true;
+    $('lock').hidden = true; $('app').hidden = false; $('lockInput').value = '';
+    if (!/[?&]selftest=1/.test(location.search) && !get(LS.name)) setTimeout(openDlg, 400);
+  }
+  function refused(r) {
+    // Called when the connector refuses the password. Returns true when it did.
+    if (r && r.error === 'BAD_TEAM_CODE') { del(LS.key); lockPage('', 'The password saved on this phone is not accepted any more. Enter the current team password.'); return true; }
+    if (r && r.error === 'NO_PASSWORD_SET') { del(LS.key); lockPage(r.message || 'This page is locked. The owner has not set a password yet.', '', false); return true; }
+    return false;
+  }
+  function tryUnlock(pw) {
+    $('lockBtn').disabled = true; $('lockBtn').textContent = 'Checking...'; $('lockErr').textContent = '';
+    post({ action: 'ping', key: pw }).then(function (r) {
+      if (r && r.ok) { set(LS.key, pw); unlockPage(); $('net').textContent = 'Linked to sheet'; pump(); return; }
+      if (r && r.error === 'NO_PASSWORD_SET') { lockPage(r.message, '', false); return; }
+      lockPage('', r && r.error === 'BAD_TEAM_CODE' ? 'Wrong password.' : 'The sheet did not answer. Try again.');
+    }).catch(function (e) {
+      lockPage('', e && e.message === 'NO_API' ? 'This page is not linked to the Google Sheet yet.' : 'No internet. Connect and try again.');
+    });
+  }
+
   // ---------- sound and vibration
   var audio = null;
   function beep(freq, ms) {
@@ -268,14 +325,14 @@
     pump();
   }
   function pump() {
-    if (state.sending || !state.queue.length) return;
+    if (!unlocked || state.sending || !state.queue.length) return;
     if (!apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; return; }
     state.sending = true;
     var item = state.queue[0];
     post({ action: 'scan', mode: item.mode, code: item.code, condition: item.cond, by: item.by, key: get(LS.key) })
       .then(function (r) {
         if (!r || !r.ok) {
-          if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); state.sending = false; $('net').textContent = 'Blocked'; return; }
+          if (refused(r)) { state.sending = false; $('net').textContent = 'Locked'; mark(item.id, '', 'waiting for the password'); return; }
           state.queue.shift(); saveQueue();
           mark(item.id, 'warn', (r && r.message) || 'Not saved');
           showResult('warn', 'NOT SAVED', item.code, (r && r.message) || 'The sheet refused this scan.');
@@ -499,19 +556,32 @@
   $('whoBtn').addEventListener('click', openDlg);
   $('dlgCancel').addEventListener('click', closeDlg);
   $('dlgSave').addEventListener('click', function () { set(LS.name, $('nameInput').value.trim().slice(0, 30)); refreshWho(); closeDlg(); });
+  $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
+  $('lockForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if ($('lockInput').disabled) { location.reload(); return; }
+    var pw = $('lockInput').value.trim();
+    if (!pw) { $('lockErr').textContent = 'Type the team password.'; return; }
+    tryUnlock(pw);
+  });
 
   // ---------- start
   setMode(state.mode); refreshWho(); renderHist();
-  if (!apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; }
-  else {
+  if (!apiUrl()) lockPage('This page is not linked to the Google Sheet yet.', '', false);
+  else if (!get(LS.key)) {
+    // No password on this phone yet. Ask the sheet first, so a page with no password set says so.
+    lockPage();
+    post({ action: 'ping', key: '' }).then(function (r) { if (r && r.error === 'NO_PASSWORD_SET') lockPage(r.message, '', false); }).catch(function () {});
+  } else {
+    // This phone was unlocked before. Open at once (scans wait on the phone when there is no internet)
+    // and let the sheet confirm the password. If the sheet refuses it, the page locks again.
+    unlockPage();
     post({ action: 'ping', key: get(LS.key) }).then(function (r) {
       if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); }
-      else if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); $('net').textContent = 'Blocked'; }
-      else $('net').textContent = 'Sheet not answering';
+      else if (!refused(r)) $('net').textContent = 'Sheet not answering';
     }).catch(function () { $('net').textContent = 'No internet'; });
   }
   if (/[?&]selftest=1/.test(location.search)) selfTest();
-  else if (!get(LS.name)) setTimeout(openDlg, 400);
 })();
 </script>
 </body>
