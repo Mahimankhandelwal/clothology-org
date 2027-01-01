@@ -466,7 +466,8 @@
       state.made = state.made.filter(function (b) { return b.batch !== r.batch; }); state.made.push(r);
       drawLabels();
       note('reMsg', 'ok', r.fromBundle ? 'Bundle ' + r.fromBundle + ' was opened. Its ' + r.packets.length + ' packet labels for ' + r.sku + ' are shown above, ready to print. Stick one on each packet.'
-                        : r.batch + ': ' + r.sku + ', ' + r.packets.length + (r.pack === 'bundle' ? ' bundle labels (' + r.each + ' pieces each)' : ' labels') + ' are shown above, ready to print.');
+                        : r.batch + ': ' + r.sku + ', ' + r.packets.length + (r.pack === 'bundle' ? ' bundle label' : ' label') + (r.packets.length === 1 ? '' : 's')
+                          + (r.pack === 'bundle' ? ' (' + r.each + ' pieces each)' : '') + (r.packets.length === 1 ? ' is' : ' are') + ' shown above, ready to print.');
       $('printArea').scrollIntoView({ behavior: 'smooth' });
     }).catch(function () { note('reMsg', 'bad', 'No answer from the sheet. Check the internet and try again.'); });
   }
