@@ -9,7 +9,7 @@
 <title>Stock IN / OUT scan</title>
 <style>
   :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --bg:#f3f5f8; --card:#ffffff;
-          --in:#1c6b3a; --out:#1f3864; --ret:#b4531a; --chk:#44505f;
+          --in:#1c6b3a; --out:#1f3864; --ret:#b4531a; --dmg:#9c1f2e; --chk:#44505f;
           --ok:#1c7c3c; --okbg:#d9f2e0; --dup:#b3261e; --dupbg:#fbdcd9; --warn:#8a5a00; --warnbg:#ffedb8; --wait:#44505f; --waitbg:#e4e8ee; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
@@ -20,8 +20,8 @@
   header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:.2px; }
   header .who { font-size:13px; opacity:.9; background:rgba(255,255,255,.16); border:0; color:#fff; border-radius:999px; padding:6px 12px; }
   main { max-width:560px; margin:0 auto; padding:12px; }
-  .modes { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:10px; }
-  .modes button { font-size:16px; font-weight:700; padding:14px 4px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
+  .modes { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; margin-bottom:10px; }
+  .modes button { font-size:15px; font-weight:700; padding:14px 2px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
   .modes button[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
   .opts { display:none; gap:6px; margin-bottom:10px; align-items:center; }
   .opts.show { display:flex; }
@@ -89,6 +89,7 @@
     <button type="button" data-mode="IN" aria-pressed="true">IN</button>
     <button type="button" data-mode="OUT" aria-pressed="false">OUT</button>
     <button type="button" data-mode="RETURN" aria-pressed="false">Return</button>
+    <button type="button" data-mode="DAMAGE" aria-pressed="false">Damage</button>
     <button type="button" data-mode="CHECK" aria-pressed="false">Check</button>
   </div>
 
@@ -154,11 +155,12 @@
   var MODES = { IN: { title: 'Stock IN', color: '#1c6b3a', ready: 'Scan each packet as it goes into stock.' },
                 OUT: { title: 'Stock OUT', color: '#1f3864', ready: 'Scan each packet as it is picked for an order.' },
                 RETURN: { title: 'Return IN', color: '#b4531a', ready: 'Scan each returned packet.' },
+                DAMAGE: { title: 'Mark damaged', color: '#9c1f2e', ready: 'Scan a packet that is damaged. That one packet is taken out of sale stock.' },
                 CHECK: { title: 'Check a packet', color: '#44505f', ready: 'Scan a label to see its details. Nothing is saved.' } };
   function $(id) { return document.getElementById(id); }
 
   var state = {
-    mode: MODES[S.get(K.mode)] ? S.get(K.mode) : 'IN',
+    mode: (MODES[S.get(K.mode)] && S.get(K.mode) !== 'DAMAGE') ? S.get(K.mode) : 'IN',      // the page never opens in Damage by itself
     loc: S.get(K.loc), cond: 'Good',
     hist: S.readJSON(K.hist, []), queue: S.readJSON(K.queue, []),
     sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0
@@ -189,7 +191,7 @@
     [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
     showLocRow();
     $('condRow').className = 'opts' + (m === 'RETURN' ? ' show' : '');
-    $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : 'Save';
+    $('manual').querySelector('button').textContent = m === 'CHECK' ? 'Check' : m === 'DAMAGE' ? 'Mark' : 'Save';
     setCond('Good');
   }
   function setCond(c) {
@@ -202,7 +204,7 @@
   }
   function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
   function timeNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
-  function modeWord(m) { return m === 'RETURN' ? 'Return' : m === 'CHECK' ? 'Check' : m; }
+  function modeWord(m) { return m === 'RETURN' ? 'Return' : m === 'CHECK' ? 'Check' : m === 'DAMAGE' ? 'Damage' : m; }
   function renderHist() {
     var ul = $('hist'); ul.textContent = '';
     if (!state.hist.length) { var e = document.createElement('li'); e.className = 'empty'; e.textContent = 'No scans on this phone yet.'; ul.appendChild(e); return; }
