@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1f3864">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:,">
+<title>Dispatch & Return Scan</title>
+<style>
+  :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --bg:#f3f5f8; --card:#ffffff;
+          --pack:#1f3864; --ret:#b4531a; --ok:#1c7c3c; --okbg:#d9f2e0; --dup:#b3261e; --dupbg:#fbdcd9;
+          --warn:#8a5a00; --warnbg:#ffedb8; --wait:#44505f; --waitbg:#e4e8ee; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+              font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; font-size:16px; }
+  body { padding-bottom:env(safe-area-inset-bottom); }
+  header { background:var(--accent,var(--pack)); color:#fff; padding:10px 14px; padding-top:calc(10px + env(safe-area-inset-top));
+           display:flex; align-items:center; justify-content:space-between; gap:10px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:.2px; }
+  header .who { font-size:13px; opacity:.9; background:rgba(255,255,255,.16); border:0; color:#fff; border-radius:999px; padding:6px 12px; }
+  main { max-width:560px; margin:0 auto; padding:12px; }
+  .modes { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+  .modes button { font-size:17px; font-weight:700; padding:14px 8px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--muted); }
+  .modes button[aria-pressed="true"][data-mode="packing"] { background:var(--pack); border-color:var(--pack); color:#fff; }
+  .modes button[aria-pressed="true"][data-mode="return"] { background:var(--ret); border-color:var(--ret); color:#fff; }
+  .cond { display:none; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:10px; }
+  body.return .cond { display:grid; }
+  .cond button { padding:10px 4px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); }
+  .cond button[aria-pressed="true"] { border-color:var(--ret); color:var(--ret); background:#fff4ec; }
+  .cam { position:relative; background:#0d1117; border-radius:14px; overflow:hidden; aspect-ratio:4/3; }
+  .cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
+  .cam .band { position:absolute; left:5%; right:5%; top:27.5%; height:45%; border:3px solid rgba(255,255,255,.9); border-radius:12px;
+               box-shadow:0 0 0 2000px rgba(0,0,0,.35); pointer-events:none; }
+  .cam .band::after { content:""; position:absolute; left:6%; right:6%; top:50%; height:2px; background:#ff4d4d; opacity:.85; }
+  .cam .hint { position:absolute; left:0; right:0; bottom:8px; text-align:center; color:#fff; font-size:13px; text-shadow:0 1px 3px #000; pointer-events:none; }
+  .cam .start { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#0d1117; color:#fff; text-align:center; padding:16px; }
+  .cam .start button { font-size:19px; font-weight:700; padding:16px 26px; border-radius:14px; border:0; background:#fff; color:var(--ink); }
+  .cam .start p { margin:0; font-size:14px; opacity:.85; }
+  .cam.flash .band { border-color:#39d353; }
+  .camrow { display:flex; gap:8px; margin:8px 0 12px; }
+  .camrow button, .camrow label { flex:1; text-align:center; padding:11px 6px; border-radius:10px; border:1px solid var(--line); background:#fff; font-size:14px; font-weight:600; color:var(--ink); }
+  .camrow input[type=file] { display:none; }
+  .result { border-radius:14px; padding:14px; margin-bottom:12px; background:var(--waitbg); color:var(--wait); min-height:96px; }
+  .result .st { font-size:24px; font-weight:800; line-height:1.15; }
+  .result .code { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:15px; margin-top:4px; word-break:break-all; }
+  .result .det { font-size:15px; margin-top:6px; line-height:1.35; white-space:pre-line; }
+  .result.ok { background:var(--okbg); color:var(--ok); }
+  .result.dup { background:var(--dupbg); color:var(--dup); }
+  .result.warn { background:var(--warnbg); color:var(--warn); }
+  .manual { display:flex; gap:8px; margin-bottom:12px; }
+  .manual input { flex:1; min-width:0; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  .manual button { font-size:16px; font-weight:700; padding:12px 16px; border-radius:10px; border:0; background:var(--accent,var(--pack)); color:#fff; }
+  .bar { display:flex; justify-content:space-between; align-items:center; font-size:14px; color:var(--muted); margin:2px 2px 8px; }
+  .bar b { color:var(--ink); font-size:16px; }
+  ul.hist { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  ul.hist li { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-top:1px solid var(--line); font-size:14px; }
+  ul.hist li:first-child { border-top:0; }
+  ul.hist .dot { width:10px; height:10px; border-radius:50%; margin-top:5px; flex:none; background:var(--wait); }
+  ul.hist .dot.ok { background:var(--ok); } ul.hist .dot.dup { background:var(--dup); } ul.hist .dot.warn { background:#d99a00; }
+  ul.hist .c { font-family:ui-monospace,Menlo,Consolas,monospace; word-break:break-all; }
+  ul.hist .m { color:var(--muted); font-size:13px; }
+  ul.hist .t { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
+  ul.hist li.empty { color:var(--muted); justify-content:center; }
+  .note { font-size:13px; color:var(--muted); margin:10px 2px; line-height:1.4; }
+  .banner { display:none; background:var(--dupbg); color:var(--dup); border-radius:10px; padding:10px 12px; font-size:14px; margin-bottom:10px; line-height:1.35; }
+  .banner.show { display:block; }
+  dialog { border:0; border-radius:16px; padding:18px; width:min(92vw,420px); color:var(--ink); }
+  dialog::backdrop { background:rgba(10,15,25,.55); }
+  dialog h2 { margin:0 0 10px; font-size:19px; }
+  dialog label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  dialog input { width:100%; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line); }
+  dialog .row { display:flex; gap:8px; margin-top:16px; }
+  dialog .row button { flex:1; font-size:16px; font-weight:700; padding:12px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  dialog .row button.primary { background:var(--pack); color:#fff; border-color:var(--pack); }
+  dialog .small { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.4; word-break:break-all; }
+</style>
+</head>
+<body class="packing">
+<header>
+  <h1 id="title">Packing scan</h1>
+  <button class="who" id="whoBtn" type="button">Set name</button>
+</header>
+<main>
+  <div class="banner" id="banner"></div>
+
+  <div class="modes" role="group" aria-label="Scan mode">
+    <button type="button" data-mode="packing" aria-pressed="true">Packing</button>
+    <button type="button" data-mode="return" aria-pressed="false">Return</button>
+  </div>
+
+  <div class="cond" role="group" aria-label="Condition of the returned piece">
+    <button type="button" data-cond="Good" aria-pressed="true">Good</button>
+    <button type="button" data-cond="Damaged" aria-pressed="false">Damaged</button>
+    <button type="button" data-cond="Wrong item" aria-pressed="false">Wrong item</button>
+  </div>
+
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <div class="band"></div>
+    <div class="hint" id="hint">Keep the long barcode inside the box</div>
+    <div class="start" id="startPane">
+      <button type="button" id="startBtn">Start camera</button>
+      <p id="startMsg">Tap once and allow the camera.</p>
+    </div>
+  </div>
+  <div class="camrow">
+    <button type="button" id="torchBtn" hidden>Light on</button>
+    <label for="photo">Scan from photo</label>
+    <input type="file" id="photo" accept="image/*" capture="environment">
+    <button type="button" id="stopBtn" hidden>Stop camera</button>
+  </div>
+
+  <div class="result" id="result" aria-live="polite">
+    <div class="st" id="rSt">Ready</div>
+    <div class="code" id="rCode"></div>
+    <div class="det" id="rDet">Scan a parcel to begin.</div>
+  </div>
+
+  <form class="manual" id="manual" autocomplete="off">
+    <input id="manualInput" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Or type the number" aria-label="Type the tracking number">
+    <button type="submit">Save</button>
+  </form>
+
+  <div class="bar"><span>Scanned today in this mode: <b id="count">-</b></span><span id="net">Checking link...</span></div>
+  <ul class="hist" id="hist"><li class="empty">No scans on this phone yet.</li></ul>
+  <p class="note">Scan the long barcode with the tracking number on the shipping label. If the camera will not read it, use Scan from photo, or type the number and press Save.</p>
+</main>
+
+<dialog id="dlg">
+  <h2>This phone</h2>
+  <label for="nameInput">Your name (shown in the sheet beside each scan)</label>
+  <input id="nameInput" maxlength="30" autocomplete="off" placeholder="For example Ramesh">
+  <div class="small" id="dlgInfo"></div>
+  <div class="row">
+    <button type="button" id="dlgCancel">Close</button>
+    <button type="button" class="primary" id="dlgSave">Save</button>
+  </div>
+</dialog>
+
+<script src="barcode-detector.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  // The Google Sheet connector address. Filled in when the page is set up.
+  var BAKED_API = '__API_URL__';
+  var LS = { api: 'scan.api', key: 'scan.key', name: 'scan.name', mode: 'scan.mode', hist: 'scan.hist', queue: 'scan.queue' };
+
+  function $(id) { return document.getElementById(id); }
+  function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function readJSON(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
+
+  // ---- settings carried in the link: #api=<connector address>&k=<team code>
+  (function readHash() {
+    var h = location.hash.replace(/^#/, '');
+    if (!h) return;
+    var p = new URLSearchParams(h);
+    var api = p.get('api'), k = p.get('k');
+    if (api && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(api)) set(LS.api, api);
+    if (k) set(LS.key, k);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  })();
+
+  function apiUrl() {
+    if (/^https:\/\/script\.google\.com\/macros\/s\//.test(BAKED_API)) return BAKED_API;
+    return get(LS.api);
+  }
+
+  var state = {
+    mode: get(LS.mode) === 'return' ? 'return' : 'packing',
+    cond: 'Good',
+    hist: readJSON(LS.hist, []),
+    queue: readJSON(LS.queue, []),
+    sending: false,
+    camOn: false, torch: false,
+    lastCode: '', lastAt: 0
+  };
+
+  // ---------- UI helpers
+  function setMode(m) {
+    state.mode = m; set(LS.mode, m);
+    document.body.className = m;
+    document.documentElement.style.setProperty('--accent', m === 'return' ? 'var(--ret)' : 'var(--pack)');
+    $('title').textContent = m === 'return' ? 'Return scan' : 'Packing scan';
+    var meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = m === 'return' ? '#b4531a' : '#1f3864';
+    [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
+    $('count').textContent = '-';
+    setCond('Good');
+  }
+  function setCond(c) {
+    state.cond = c;
+    [].forEach.call(document.querySelectorAll('.cond button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.cond === c)); });
+  }
+  function showResult(kind, st, code, det) {
+    var r = $('result'); r.className = 'result' + (kind ? ' ' + kind : '');
+    $('rSt').textContent = st; $('rCode').textContent = code || ''; $('rDet').textContent = det || '';
+  }
+  function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
+  function timeNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function kindOf(status) {
+    var s = String(status || '').toUpperCase();
+    if (s === 'OK') return 'ok';
+    if (s.indexOf('DUPLICATE') >= 0) return 'dup';
+    if (s.indexOf('NOT') >= 0) return 'warn';
+    return '';
+  }
+  function renderHist() {
+    var ul = $('hist'); ul.textContent = '';
+    if (!state.hist.length) { var e = document.createElement('li'); e.className = 'empty'; e.textContent = 'No scans on this phone yet.'; ul.appendChild(e); return; }
+    state.hist.slice(0, 30).forEach(function (h) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span'); dot.className = 'dot ' + (h.kind || '');
+      var mid = document.createElement('div');
+      var c = document.createElement('div'); c.className = 'c'; c.textContent = h.code;
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = (h.mode === 'return' ? 'Return' : 'Packing') + ' - ' + (h.text || 'waiting to save');
+      mid.appendChild(c); mid.appendChild(m);
+      var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
+      li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+    });
+  }
+  function saveHist() { state.hist = state.hist.slice(0, 60); set(LS.hist, JSON.stringify(state.hist)); renderHist(); }
+  function saveQueue() { set(LS.queue, JSON.stringify(state.queue)); }
+
+  // ---------- sound and vibration
+  var audio = null;
+  function beep(freq, ms) {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'square'; o.frequency.value = freq; g.gain.value = 0.18;
+      o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+    } catch (e) {}
+  }
+  function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+
+  // ---------- sending to the sheet
+  function detailText(r) {
+    var parts = [];
+    if (r.marketplace) parts.push(r.marketplace);
+    if (r.seller) parts.push(r.seller);
+    if (r.courier) parts.push(r.courier);
+    var line1 = parts.join(' / ');
+    var line2 = r.sku ? (r.sku + (r.pieces ? '  (' + r.pieces + ' pc)' : '')) : '';
+    return [line1, line2].filter(Boolean).join('\n');
+  }
+  function post(body) {
+    var url = apiUrl();
+    if (!url) return Promise.reject(new Error('NO_API'));
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 30000);
+    return fetch(url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .then(function (res) { return res.json(); })
+      .finally(function () { clearTimeout(timer); });
+  }
+  function submit(code, via) {
+    code = String(code || '').replace(/\s+/g, '').trim();
+    if (!code) return;
+    var item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: code, mode: state.mode,
+                 cond: state.mode === 'return' ? state.cond : '', by: get(LS.name), t: timeNow(), via: via || 'camera' };
+    state.hist.unshift({ id: item.id, code: code, mode: item.mode, t: item.t, kind: '', text: '' });
+    saveHist();
+    state.queue.push(item); saveQueue();
+    showResult('', 'Saving...', code, '');
+    if (state.mode === 'return') setCond('Good');
+    pump();
+  }
+  function pump() {
+    if (state.sending || !state.queue.length) return;
+    if (!apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; return; }
+    state.sending = true;
+    var item = state.queue[0];
+    post({ action: 'scan', mode: item.mode, code: item.code, condition: item.cond, by: item.by, key: get(LS.key) })
+      .then(function (r) {
+        if (!r || !r.ok) {
+          if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); state.sending = false; $('net').textContent = 'Blocked'; return; }
+          state.queue.shift(); saveQueue();
+          mark(item.id, 'warn', (r && r.message) || 'Not saved');
+          showResult('warn', 'NOT SAVED', item.code, (r && r.message) || 'The sheet refused this scan.');
+          beep(220, 350); buzz([120, 80, 120]);
+        } else {
+          state.queue.shift(); saveQueue();
+          banner('');
+          var kind = kindOf(r.status), det = detailText(r);
+          if (r.duplicate) det = 'Already scanned' + (r.firstScanAt ? ' at ' + r.firstScanAt : '') + (r.firstScanBy ? ' by ' + r.firstScanBy : '') + (det ? '\n' + det : '');
+          else if (kind === 'warn') det = item.mode === 'return' ? 'Saved. No order found for this number yet.' : 'Saved, but this number is not in today\'s labels. Check the parcel.';
+          mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
+          if (item.mode === state.mode) {
+            showResult(kind, r.status || 'SAVED', item.code, det);
+            if (typeof r.todayCount === 'number') $('count').textContent = r.todayCount;
+          }
+          if (kind === 'ok') { beep(1200, 90); buzz(60); }
+          else if (kind === 'dup') { beep(300, 400); buzz([200, 100, 200]); }
+          else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
+        }
+        $('net').textContent = 'Linked to sheet';
+        state.sending = false; pump();
+      })
+      .catch(function () {
+        state.sending = false;
+        $('net').textContent = 'No internet, ' + state.queue.length + ' waiting';
+        mark(item.id, '', 'waiting for internet');
+        showResult('', 'WAITING', item.code, 'No internet. The scan is kept on this phone and will be saved when the connection is back.');
+        setTimeout(pump, 5000);
+      });
+  }
+  function mark(id, kind, text) {
+    for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) { state.hist[i].kind = kind; state.hist[i].text = text; break; }
+    saveHist();
+  }
+
+  // ---------- barcode reading
+  // First choice: the phone's own barcode reader (most Android phones).
+  // Otherwise: the ZXing reader that is stored with this page (barcode-detector.js + zxing_reader.wasm).
+  // Both read a full-sharpness picture of the boxed area, which long tracking barcodes need.
+  var FORMATS = ['code_128', 'code_39', 'code_93', 'itf', 'codabar'];
+  var nativeDet = null, wasmDet = null, engineReady = null;
+  function validCode(v) {
+    v = String(v || '').trim();
+    return v.length >= 6 && v.length <= 40 && /^[A-Za-z0-9._\/-]+$/.test(v) ? v : '';
+  }
+  function initEngine() {
+    if (engineReady) return engineReady;
+    engineReady = Promise.resolve().then(function () {
+      if ('BarcodeDetector' in window && window.BarcodeDetector.getSupportedFormats) {
+        return window.BarcodeDetector.getSupportedFormats().then(function (f) {
+          if (f.indexOf('code_128') >= 0) nativeDet = new window.BarcodeDetector({ formats: FORMATS.filter(function (x) { return f.indexOf(x) >= 0; }) });
+        }).catch(function () {});
+      }
+    }).then(function () {
+      var api = window.BarcodeDetectionAPI;
+      if (api && api.BarcodeDetector) {
+        try {
+          api.prepareZXingModule({ overrides: { locateFile: function (path, prefix) { return /\.wasm$/.test(path) ? 'zxing_reader.wasm' : prefix + path; } } });
+          wasmDet = new api.BarcodeDetector({ formats: FORMATS });
+        } catch (e) {}
+      }
+      if (!nativeDet && !wasmDet) throw new Error('NO_ENGINE');
+    });
+    return engineReady;
+  }
+  function pickBest(list, w, h) {
+    var best = '', bestD = Infinity;
+    (list || []).forEach(function (b) {
+      var v = validCode(b.rawValue); if (!v) return;
+      var bb = b.boundingBox || { x: 0, y: 0, width: w, height: h };
+      var dx = bb.x + bb.width / 2 - w / 2, dy = bb.y + bb.height / 2 - h / 2, d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = v; }
+    });
+    return best;
+  }
+  function readCanvas(cv) {
+    var w = cv.width, h = cv.height;
+    var viaWasm = function () { return wasmDet ? wasmDet.detect(cv).then(function (l) { return pickBest(l, w, h); }).catch(function () { return ''; }) : Promise.resolve(''); };
+    if (!nativeDet) return viaWasm();
+    return nativeDet.detect(cv).then(function (l) { return pickBest(l, w, h); }).catch(viaWasm);
+  }
+
+  // ---------- camera
+  var canvas = document.createElement('canvas');
+  var ctx = canvas.getContext('2d');
+  var stream = null, track = null, raf = 0, busy = false, lastTry = 0;
+  function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('startMsg').textContent = 'This browser cannot open the camera. On iPhone use Safari, on Android use Chrome. You can still use Scan from photo or type the number.';
+      return;
+    }
+    $('startMsg').textContent = 'Opening the camera...';
+    initEngine().then(function () {
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    }).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      var v = $('video'); v.srcObject = s;
+      return v.play().catch(function () {});
+    }).then(function () {
+      state.camOn = true;
+      $('startPane').style.display = 'none'; $('stopBtn').hidden = false;
+      try {
+        var caps = track.getCapabilities ? track.getCapabilities() : {};
+        if (caps.torch) $('torchBtn').hidden = false;
+        if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+      } catch (e) {}
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
+      cancelAnimationFrame(raf); loop();
+    }).catch(function (err) {
+      var s = String((err && (err.name || err.message)) || err || '');
+      var msg = 'The camera did not open. ';
+      if (/NO_ENGINE/.test(s)) msg = 'The scanner did not load. Check the internet and reload the page. ';
+      else if (/NotAllowed|Permission/i.test(s)) msg += 'Camera permission was refused. Allow the camera for this site in the browser settings, then tap Start camera again. ';
+      else if (/NotFound/i.test(s)) msg += 'No camera was found on this device. ';
+      else if (/NotReadable/i.test(s)) msg += 'Another app is using the camera. Close it and try again. ';
+      else msg += s + ' ';
+      $('startMsg').textContent = msg + 'You can still use Scan from photo or type the number.';
+      $('startPane').style.display = 'flex';
+    });
+  }
+  function stopCamera() {
+    cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null; track = null; state.camOn = false; state.torch = false; $('video').srcObject = null;
+    $('startPane').style.display = 'flex'; $('startMsg').textContent = 'Camera is off.';
+    $('stopBtn').hidden = true; $('torchBtn').hidden = true; $('torchBtn').textContent = 'Light on';
+  }
+  function loop() {
+    raf = requestAnimationFrame(loop);
+    var now = performance.now();
+    if (busy || !stream || now - lastTry < (nativeDet ? 120 : 220)) return;
+    var v = $('video'); if (!v.videoWidth || !v.clientWidth) return;
+    lastTry = now; busy = true;
+    // the part of the camera picture that is visible on the page, then the boxed band inside it
+    var sc = Math.max(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight);
+    var visW = v.clientWidth / sc, visH = v.clientHeight / sc;
+    var sw = Math.round(visW * 0.94), sh = Math.round(visH * 0.52);
+    var sx = Math.round((v.videoWidth - sw) / 2), sy = Math.round((v.videoHeight - sh) / 2);
+    var k = Math.min(1, 1600 / sw);
+    canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+    ctx.drawImage(v, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    readCanvas(canvas).then(function (code) { if (code) onCode(code); })
+      .catch(function () {}).then(function () { busy = false; });
+  }
+  function onCode(code) {
+    var now = Date.now();
+    if (code === state.lastCode && now - state.lastAt < 4000) { state.lastAt = now; return; }
+    if (now - state.lastAt < 900) return;
+    state.lastCode = code; state.lastAt = now;
+    var box = $('cam'); box.classList.add('flash'); setTimeout(function () { box.classList.remove('flash'); }, 350);
+    submit(code, 'camera');
+  }
+
+  // ---------- photo fallback
+  function scanPhoto(file, testOnly) {
+    showResult('', testOnly ? 'SELF TEST' : 'Reading photo...', '', '');
+    var fail = function (why) {
+      if (testOnly) { showResult('warn', 'SELF TEST FAILED', '', String(why || 'The sample barcode was not read.')); return; }
+      showResult('warn', 'NO BARCODE FOUND', '', 'Take the photo closer, with the barcode straight and well lit, or type the number.'); beep(300, 250);
+    };
+    initEngine().then(function () { return createImageBitmap(file); }).then(function (bmp) {
+      var k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return readCanvas(c);
+    }).then(function (code) {
+      if (testOnly) {
+        if (!code) return fail();
+        showResult('ok', 'SELF TEST PASSED', code,
+          'Reader used: ' + (nativeDet ? 'phone barcode reader' : 'page reader') +
+          '\nCamera allowed on this page: ' + ((navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? 'yes' : 'no') +
+          '\nSheet link: ' + (apiUrl() ? 'set' : 'not set'));
+        return;
+      }
+      if (code) submit(code, 'photo'); else fail();
+    }).catch(function (e) { fail(e && e.message); });
+  }
+  $('photo').addEventListener('change', function () {
+    var f = this.files && this.files[0]; this.value = '';
+    if (f) scanPhoto(f, false);
+  });
+  function selfTest() {
+    showResult('', 'SELF TEST', '', 'Reading a stored sample barcode...');
+    fetch('selftest.png').then(function (r) { return r.blob(); })
+      .then(function (b) { scanPhoto(new File([b], 'selftest.png', { type: 'image/png' }), true); })
+      .catch(function () { showResult('warn', 'SELF TEST FAILED', '', 'The sample picture did not load.'); });
+  }
+
+  // ---------- events
+  [].forEach.call(document.querySelectorAll('.modes button'), function (b) { b.addEventListener('click', function () { setMode(b.dataset.mode); showResult('', 'Ready', '', b.dataset.mode === 'return' ? 'Scan a returned parcel.' : 'Scan a packed parcel.'); }); });
+  [].forEach.call(document.querySelectorAll('.cond button'), function (b) { b.addEventListener('click', function () { setCond(b.dataset.cond); }); });
+  $('startBtn').addEventListener('click', startCamera);
+  $('stopBtn').addEventListener('click', stopCamera);
+  $('torchBtn').addEventListener('click', function () {
+    if (!track) return;
+    state.torch = !state.torch;
+    track.applyConstraints({ advanced: [{ torch: state.torch }] }).catch(function () {});
+    this.textContent = state.torch ? 'Light off' : 'Light on';
+  });
+  $('manual').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var inp = $('manualInput'), v = inp.value.trim();
+    if (!v) return;
+    inp.value = ''; inp.blur();
+    submit(v.toUpperCase(), 'typed');
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { pump(); if (stream && $('video').paused) $('video').play().catch(function () {}); }
+  });
+  window.addEventListener('online', pump);
+
+  // name dialog
+  function refreshWho() { var n = get(LS.name); $('whoBtn').textContent = n || 'Set name'; }
+  function openDlg() {
+    $('nameInput').value = get(LS.name);
+    var u = apiUrl();
+    $('dlgInfo').textContent = (u ? 'Linked to the Google Sheet.' : 'Not linked to the Google Sheet yet.') + (state.queue.length ? ' Waiting to save: ' + state.queue.length + '.' : '');
+    var d = $('dlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  function closeDlg() { var d = $('dlg'); if (d.close) d.close(); else d.removeAttribute('open'); }
+  $('whoBtn').addEventListener('click', openDlg);
+  $('dlgCancel').addEventListener('click', closeDlg);
+  $('dlgSave').addEventListener('click', function () { set(LS.name, $('nameInput').value.trim().slice(0, 30)); refreshWho(); closeDlg(); });
+
+  // ---------- start
+  setMode(state.mode); refreshWho(); renderHist();
+  if (!apiUrl()) { banner('This page is not linked to the Google Sheet yet. Scans are kept on this phone until it is.'); $('net').textContent = 'Not linked'; }
+  else {
+    post({ action: 'ping', key: get(LS.key) }).then(function (r) {
+      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); }
+      else if (r && r.error === 'BAD_TEAM_CODE') { banner(r.message); $('net').textContent = 'Blocked'; }
+      else $('net').textContent = 'Sheet not answering';
+    }).catch(function () { $('net').textContent = 'No internet'; });
+  }
+  if (/[?&]selftest=1/.test(location.search)) selfTest();
+  else if (!get(LS.name)) setTimeout(openDlg, 400);
+})();
+</script>
+</body>
+</html>
