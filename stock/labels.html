@@ -4,18 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1f3864">
+<meta name="color-scheme" content="light">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="data:,">
 <title>Product labels</title>
 <style id="pageStyle">@page { size: 100mm 50mm; margin: 0; }</style>
 <style>
-  :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --bg:#f3f5f8; --card:#ffffff; --navy:#1f3864; --ok:#1c7c3c; --okbg:#d9f2e0; --bad:#b3261e; --badbg:#fbdcd9; }
+  :root { --ink:#16202e; --muted:#5b6778; --line:#d9dee6; --field:#aab3c0; --bg:#f3f5f8; --card:#ffffff; --navy:#1f3864; --ok:#1c7c3c; --okbg:#d9f2e0; --bad:#b3261e; --badbg:#fbdcd9;
+          --ring:#0b57d0; --tap:46px; color-scheme:light; }
   * { box-sizing:border-box; }
+  html { touch-action:manipulation; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  button, header a, summary { transition:transform .08s ease-out, background-color .15s ease-out, border-color .15s ease-out; }
+  button:not(:disabled):active, header a:active { transform:scale(.97); }
+  :focus-visible { outline:3px solid var(--ring); outline-offset:2px; }
+  header :focus-visible { outline-color:#fff; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; scroll-behavior:auto !important; } button:not(:disabled):active, header a:active { transform:none; } }
   [hidden] { display:none !important; }
   html,body { margin:0; padding:0; background:var(--bg); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; font-size:16px; }
-  header { background:var(--navy); color:#fff; padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  header { background:var(--navy); color:#fff; padding:6px 10px 6px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
   header h1 { font-size:18px; margin:0; }
-  header a, header button { color:#fff; font-size:14px; background:rgba(255,255,255,.16); border:0; border-radius:999px; padding:6px 12px; text-decoration:none; cursor:pointer; }
+  header a, header button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; color:#fff; font-size:14px; font-family:inherit; background:rgba(255,255,255,.18); border:0; border-radius:999px; padding:0 16px; text-decoration:none; cursor:pointer; white-space:nowrap; }
   header .right { display:flex; gap:8px; }
   main { max-width:860px; margin:0 auto; padding:14px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
@@ -24,23 +32,30 @@
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
   label.f { display:block; font-size:13px; color:var(--muted); }
   label.f > span { display:block; margin-bottom:4px; }
-  input[type=text], input[type=number], input[type=date], select, textarea { width:100%; font-size:16px; padding:10px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); font-family:inherit; }
+  input[type=text], input[type=number], input[type=date], select, textarea { width:100%; min-height:var(--tap); font-size:16px; padding:10px; border-radius:10px; border:1px solid var(--field); background:#fff; color:var(--ink); font-family:inherit; }
   textarea { min-height:110px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14px; }
   .seg { display:flex; gap:6px; }
-  .seg button { flex:1; padding:10px 6px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); cursor:pointer; }
-  .seg button[aria-pressed="true"] { border-color:var(--navy); color:var(--navy); box-shadow:inset 0 0 0 1px var(--navy); }
-  .check { display:flex; gap:10px; align-items:flex-start; font-size:14px; margin-top:12px; line-height:1.4; }
-  .check input { width:20px; height:20px; margin-top:1px; flex:none; }
+  .seg button { flex:1; min-height:var(--tap); padding:8px 6px; border-radius:10px; border:2px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--muted); cursor:pointer; font-family:inherit; }
+  /* the chosen option: darker thick border, tinted fill and heavier text, so it does not depend on hue alone */
+  .seg button[aria-pressed="true"] { border-color:var(--navy); color:var(--navy); background:#eef2f8; box-shadow:inset 0 0 0 1px var(--navy); font-weight:800; }
+  .seg button:disabled { opacity:.45; cursor:default; }
+  .check { display:flex; gap:12px; align-items:center; min-height:44px; font-size:14px; margin-top:12px; line-height:1.45; cursor:pointer; }
+  .check input { width:24px; height:24px; flex:none; accent-color:var(--navy); }
   .addrow { display:grid; grid-template-columns:1fr 110px auto; gap:8px; align-items:end; }
   .addrow .skuf { position:relative; }
   .addrow.bundle { grid-template-columns:1fr 1fr auto; }
   .addrow.bundle .skuf { grid-column:1 / -1; }
-  button.btn { font-size:16px; font-weight:700; padding:11px 16px; border-radius:10px; border:0; background:var(--navy); color:#fff; cursor:pointer; }
+  @media (max-width:560px) {                                  /* phone: the product box gets the whole width */
+    .addrow { grid-template-columns:1fr auto; }
+    .addrow .skuf { grid-column:1 / -1; }
+    .hidesm { display:none; }
+  }
+  button.btn { min-height:var(--tap); font-size:16px; font-weight:700; padding:10px 16px; border-radius:10px; border:0; background:var(--navy); color:#fff; cursor:pointer; font-family:inherit; }
   button.btn.light { background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:600; }
   button.btn:disabled { opacity:.45; cursor:default; }
   .sug { position:absolute; left:0; top:100%; z-index:6; width:min(100%,520px); background:#fff; border:1px solid var(--line); border-radius:10px; margin-top:4px; box-shadow:0 8px 24px rgba(10,20,40,.12); overflow:hidden; display:none; }
   .sug.show { display:block; }
-  .sug div { padding:9px 12px; font-size:14px; border-top:1px solid var(--line); cursor:pointer; }
+  .sug div { padding:12px; min-height:44px; font-size:15px; border-top:1px solid var(--line); cursor:pointer; }
   .sug div:first-child { border-top:0; }
   .sug div.on, .sug div:hover { background:#eef2f8; }
   .sug b { margin-right:8px; }
@@ -50,7 +65,8 @@
   th, td { text-align:left; padding:8px 6px; border-top:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-weight:600; font-size:13px; border-top:0; }
   td.n, th.n { text-align:right; }
-  td button { border:0; background:none; color:var(--bad); font-size:14px; cursor:pointer; padding:0; }
+  td.n, .sum b { font-variant-numeric:tabular-nums; }
+  td button { min-height:44px; min-width:44px; border:0; background:none; color:var(--bad); font-size:14px; font-weight:600; font-family:inherit; cursor:pointer; padding:0 6px; border-radius:8px; }
   .actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; }
   .actions .sum { color:var(--muted); font-size:14px; }
   .msg { border-radius:10px; padding:10px 12px; font-size:14px; line-height:1.4; margin-top:12px; display:none; white-space:pre-line; }
@@ -58,9 +74,11 @@
   .msg.ok { background:var(--okbg); color:var(--ok); } .msg.bad { background:var(--badbg); color:var(--bad); }
   .banner { display:none; background:var(--badbg); color:var(--bad); border-radius:10px; padding:10px 12px; font-size:14px; margin-bottom:12px; line-height:1.35; }
   .banner.show { display:block; }
-  details summary { cursor:pointer; font-size:14px; color:var(--navy); font-weight:600; }
+  details { margin-top:6px; }
+  details summary { cursor:pointer; font-size:15px; color:var(--navy); font-weight:600; padding:12px 0; min-height:44px; }
   details > div { margin-top:10px; }
-  .hint { font-size:13px; color:var(--muted); line-height:1.45; margin:8px 0 0; }
+  .hint { font-size:14px; color:var(--muted); line-height:1.5; margin:8px 0 0; }
+  .tablewrap { overflow-x:auto; }
 
   /* ----- the labels ----- */
   #sheet { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; max-width:100%; overflow-x:auto; }   /* on a phone a sticker is wider than the screen: it scrolls in its own strip */
@@ -103,17 +121,19 @@
   <div class="right"><a href="./">Scan page</a><button type="button" id="whoBtn">Set name</button></div>
 </header>
 <main>
-  <div class="banner" id="banner"></div>
+  <div class="banner" id="banner" role="alert"></div>
 
   <section>
     <h2>1. What are these labels for?</h2>
     <div class="grid">
-      <label class="f"><span>Type</span>
+      <div class="f" style="grid-column:1 / -1" role="group" aria-labelledby="typeCap"><label class="f"><span id="typeCap">Type</span></label>
         <div class="seg" id="typeSeg">
           <button type="button" data-type="Purchase" aria-pressed="true">New purchase</button>
-          <button type="button" data-type="OPENING STOCK" aria-pressed="false">Old stock in godown</button>
+          <button type="button" data-type="OPENING STOCK" aria-pressed="false">Old stock</button>
+          <button type="button" data-type="Return IN" aria-pressed="false">Customer return</button>
         </div>
-      </label>
+        <p class="hint" id="typeHint" style="margin:8px 0 0"></p>
+      </div>
       <label class="f" id="supWrap"><span>Bought from (kept as a secret code on the label)</span><select id="supplier"></select></label>
       <label class="f" id="dateWrap"><span>Buy date</span><input type="date" id="buyDate"></label>
       <label class="f" id="locWrap"><span>Kept in</span><select id="location"></select></label>
@@ -123,12 +143,12 @@
 
   <section>
     <h2>2. Which products, and how many?</h2>
-    <label class="f" style="margin-bottom:12px"><span>Labels for</span>
+    <div class="f" style="margin-bottom:12px" role="group" aria-labelledby="packCap"><label class="f"><span id="packCap">Labels for</span></label>
       <div class="seg" id="packSeg">
         <button type="button" data-pack="packet" aria-pressed="true">Single packets</button>
         <button type="button" data-pack="bundle" aria-pressed="false">Sealed bundles</button>
       </div>
-    </label>
+    </div>
     <p class="hint" id="packHint" style="margin:0 0 12px" hidden>One label goes on each sealed bundle and stands for all the pieces inside. The packets inside get their own labels only when the bundle is opened on the scan page.</p>
     <div class="addrow" id="addRow">
       <div class="f skuf"><label class="f" for="skuInput"><span>Product ID or SKU (P297, S434, PDC-297)</span></label><input type="text" id="skuInput" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type the code">
@@ -137,7 +157,7 @@
       <label class="f" id="eachWrap" hidden><span>Pieces in each bundle</span><input type="number" id="eachInput" min="2" max="500" inputmode="numeric" value="20"></label>
       <button type="button" class="btn" id="addBtn">Add</button>
     </div>
-    <div class="info" id="skuInfo"></div>
+    <div class="info" id="skuInfo" role="status" aria-live="polite"></div>
     <details>
       <summary>Paste a list from Excel or the bill</summary>
       <div>
@@ -145,15 +165,15 @@
         <div class="actions"><button type="button" class="btn light" id="pasteBtn">Add this list</button></div>
       </div>
     </details>
-    <table id="linesTable" hidden>
-      <thead><tr><th>SKU</th><th>Size</th><th>Colour</th><th>Collection</th><th>Pack</th><th class="n">Labels</th><th></th></tr></thead>
+    <div class="tablewrap"><table id="linesTable" hidden>
+      <thead><tr><th>SKU</th><th class="hidesm">Size</th><th>Colour</th><th class="hidesm">Collection</th><th>Pack</th><th class="n">Labels</th><th><span style="position:absolute;left:-9999px">Remove</span></th></tr></thead>
       <tbody id="lines"></tbody>
-    </table>
+    </table></div>
     <div class="actions">
       <button type="button" class="btn" id="makeBtn" disabled>Make labels</button>
       <span class="sum" id="sum">Nothing added yet.</span>
     </div>
-    <div class="msg" id="makeMsg"></div>
+    <div class="msg" id="makeMsg" role="status" aria-live="polite"></div>
   </section>
 
   <section id="printArea">
@@ -176,7 +196,7 @@
       <label class="f"><span>Batch number (B0000018), any packet number from it, or a bundle number</span><input type="text" id="reBatch" autocomplete="off" spellcheck="false"></label>
       <button type="button" class="btn light" id="reBtn">Show labels</button>
     </div>
-    <div class="msg" id="reMsg"></div>
+    <div class="msg" id="reMsg" role="status" aria-live="polite"></div>
     <p class="hint">Use this when the printer jams. It prints the same packet numbers again and does not add anything to stock. Never make the same lot twice. A sealed bundle's number prints a fresh label for that bundle with the pieces it holds now. The number of an opened bundle prints the packet labels for the pieces that were inside it.</p>
   </section>
 </main>
@@ -217,13 +237,18 @@
   function setType(t) {
     state.type = t;
     [].forEach.call(document.querySelectorAll('#typeSeg button'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.type === t)); });
-    var opening = t === 'OPENING STOCK';
+    var opening = t !== 'Purchase', ret = t === 'Return IN';
     $('supWrap').style.display = opening ? 'none' : ''; $('dateWrap').style.display = opening ? 'none' : '';
     $('receiveNow').checked = opening;
+    $('typeHint').textContent = ret ? 'For a piece a customer sent back that has no stock label on it, for example one that left inside a sealed bundle. A returned piece that still has its label is scanned with Return on the scan page, not here.'
+                              : t === 'OPENING STOCK' ? 'For stock that was already on the shelf before this system started.' : 'For goods just bought from a supplier.';
+    // a return is always single pieces
+    var bb = document.querySelector('#packSeg button[data-pack=bundle]'); bb.disabled = ret; if (ret && state.pack === 'bundle') setPack('packet');
     receiveText(); refreshInfo();
   }
   function receiveText() {
     var opening = state.type === 'OPENING STOCK', bundle = state.pack === 'bundle';
+    if (state.type === 'Return IN') { $('receiveText').textContent = 'Add these returned pieces to stock now. Leave this off if the team will scan each one IN after sticking the label.'; return; }
     $('receiveText').textContent = bundle
       ? (opening ? 'Add these bundles to stock now. Keep this on when you count a shelf and stick a label on every sealed bundle there. If labels are left over, mark them VOID in the Bundles tab.'
                  : 'Add these bundles to stock now, without scanning each one IN. Leave this off if the team will scan every bundle IN after sticking the label.')
@@ -301,17 +326,17 @@
     state.lines.forEach(function (ln, i) {
       total += ln.qty; skus[ln.p.sku] = 1; if (ln.pack === 'bundle') bundlePcs += ln.qty * ln.each;
       var tr = el('tr');
-      tr.appendChild(el('td', '', ln.p.sku)); tr.appendChild(el('td', '', ln.p.size)); tr.appendChild(el('td', '', ln.p.colour || '-'));
-      tr.appendChild(el('td', '', ln.p.collection || '-')); tr.appendChild(el('td', '', ln.pack === 'bundle' ? 'Bundles of ' + ln.each : 'Packets'));
+      tr.appendChild(el('td', '', ln.p.sku)); tr.appendChild(el('td', 'hidesm', ln.p.size)); tr.appendChild(el('td', '', ln.p.colour || '-'));
+      tr.appendChild(el('td', 'hidesm', ln.p.collection || '-')); tr.appendChild(el('td', '', ln.pack === 'bundle' ? 'Bundles of ' + ln.each : 'Packets'));
       tr.appendChild(el('td', 'n', String(ln.qty)));
-      var td = el('td'), b = el('button', '', 'Remove'); b.type = 'button';
+      var td = el('td'), b = el('button', '', 'Remove'); b.type = 'button'; b.setAttribute('aria-label', 'Remove ' + ln.p.sku + ' from the list');
       b.addEventListener('click', function () { state.lines.splice(i, 1); drawLines(); });
       td.appendChild(b); tr.appendChild(td); tb.appendChild(tr);
     });
     $('linesTable').hidden = !state.lines.length;
     var nSku = Object.keys(skus).length;
     $('sum').textContent = state.lines.length ? total + ' labels for ' + nSku + (nSku === 1 ? ' product' : ' products') + (bundlePcs ? ' (' + bundlePcs + ' pieces in sealed bundles)' : '') : 'Nothing added yet.';
-    $('makeBtn').disabled = !state.lines.length || state.busy;
+    $('makeBtn').disabled = state.busy;                       // stays usable: pressing it with nothing added says what to do
     $('makeBtn').textContent = state.lines.length ? 'Make ' + total + ' labels' : 'Make labels';
   }
   function addFromInputs() {
@@ -319,6 +344,7 @@
     var box = $('skuInfo');
     if (err) { box.textContent = err; box.className = 'info bad'; return; }
     $('skuInput').value = ''; $('qtyInput').value = ''; box.textContent = ''; box.className = 'info'; infoFor = '';
+    if ($('makeMsg').className.indexOf('bad') >= 0) note('makeMsg', '', '');      // an old error goes away once it is fixed
     hideSug(); drawLines(); $('skuInput').focus();
   }
   function addFromPaste() {
@@ -337,8 +363,9 @@
   // ---------- making the labels (this reserves the packet numbers in the sheet)
   function newId() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
   function makeAll() {
-    if (state.busy || !state.lines.length) return;
-    var opening = state.type === 'OPENING STOCK';
+    if (state.busy) return;
+    if (!state.lines.length) { note('makeMsg', 'bad', 'Nothing to make yet. Type a product code and a quantity above, then press Add.'); $('skuInput').focus(); return; }
+    var opening = state.type !== 'Purchase';                 // old stock and customer returns have no supplier and no buy date
     if (!opening && !$('supplier').value) { note('makeMsg', 'bad', 'Choose the supplier first.'); return; }
     if (!opening && !$('buyDate').value) { note('makeMsg', 'bad', 'Choose the buy date first.'); return; }
     var common = { type: state.type, supplier: opening ? 'V00' : $('supplier').value, buyDate: opening ? '' : $('buyDate').value,
