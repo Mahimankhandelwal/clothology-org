@@ -66,6 +66,10 @@
   ul.hist .m { color:var(--muted); font-size:13px; }
   ul.hist .t { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
   ul.hist li.empty { color:var(--muted); justify-content:center; }
+  ul.hist li.gone .c, ul.hist li.gone .m { text-decoration:line-through; color:var(--muted); }
+  ul.hist .rm { flex:none; font-size:13px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:8px; padding:6px 9px; }
+  .result .undo { display:none; margin-top:10px; font-size:14px; font-weight:700; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:9px; padding:9px 12px; }
+  .result .undo.show { display:inline-block; }
   .note { font-size:13px; color:var(--muted); margin:10px 2px; line-height:1.4; }
   .banner { display:none; background:var(--dupbg); color:var(--dup); border-radius:10px; padding:10px 12px; font-size:14px; margin-bottom:10px; line-height:1.35; }
   .banner.show { display:block; }
@@ -140,6 +144,7 @@
     <div class="st" id="rSt">Ready</div>
     <div class="code" id="rCode"></div>
     <div class="det" id="rDet">Scan a parcel to begin.</div>
+    <button type="button" class="undo" id="rUndo">Wrong scan? Remove it</button>
   </div>
 
   <form class="manual" id="manual" autocomplete="off">
@@ -162,6 +167,16 @@
     <button type="button" class="primary" id="dlgSave">Save</button>
   </div>
   <div class="row one"><button type="button" id="dlgLock">Lock this phone (forget the password)</button></div>
+</dialog>
+
+<dialog id="rmDlg">
+  <h2>Remove this scan?</h2>
+  <div class="small" id="rmInfo" style="font-size:15px;color:var(--ink)"></div>
+  <div class="small">It will be taken out of the sheet. Use this only for a wrong scan.</div>
+  <div class="row">
+    <button type="button" id="rmNo">Keep it</button>
+    <button type="button" class="primary" id="rmYes" style="background:var(--dup);border-color:var(--dup)">Remove</button>
+  </div>
 </dialog>
 
 <script src="barcode-detector.js"></script>
@@ -227,7 +242,11 @@
   function showResult(kind, st, code, det) {
     var r = $('result'); r.className = 'result' + (kind ? ' ' + kind : '');
     $('rSt').textContent = st; $('rCode').textContent = code || ''; $('rDet').textContent = det || '';
+    undoId = ''; $('rUndo').className = 'undo';
   }
+  // The "Wrong scan? Remove it" button under the last result.
+  var undoId = '';
+  function offerUndo(id) { undoId = id; $('rUndo').className = 'undo show'; }
   function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
   function timeNow() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function kindOf(status) {
@@ -248,11 +267,21 @@
       var m = document.createElement('div'); m.className = 'm'; m.textContent = (MODES[h.mode] || MODES.packing).name + ' - ' + (h.text || 'waiting to save');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
-      li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+      li.appendChild(dot); li.appendChild(mid); li.appendChild(t);
+      if (h.removed) li.className = 'gone';
+      else if (h.saved || inQueue(h.id)) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'rm'; b.textContent = 'Remove';
+        b.setAttribute('aria-label', 'Remove scan ' + h.code);
+        b.addEventListener('click', function () { askRemove(h.id); });
+        li.appendChild(b);
+      }
+      ul.appendChild(li);
     });
   }
   function saveHist() { state.hist = state.hist.slice(0, 60); set(LS.hist, JSON.stringify(state.hist)); renderHist(); }
   function saveQueue() { set(LS.queue, JSON.stringify(state.queue)); }
+  function inQueue(id) { for (var i = 0; i < state.queue.length; i++) if (state.queue[i].id === id) return true; return false; }
+  function histItem(id) { for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) return state.hist[i]; return null; }
 
   // ---------- password lock
   // The page stays covered until the Google Sheet connector accepts the password.
@@ -262,6 +291,7 @@
     unlocked = false;
     try { if (state.camOn) stopCamera(); } catch (e) {}
     try { var d = $('dlg'); if (d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } } catch (e) {}
+    try { var d2 = $('rmDlg'); if (d2.open) { if (d2.close) d2.close(); else d2.removeAttribute('open'); } } catch (e) {}
     $('app').hidden = true; $('top').hidden = true; $('lock').hidden = false;
     $('lockMsg').textContent = msg || 'This page is for our dispatch and return team. Enter the team password to open it.';
     $('lockErr').textContent = err || '';
@@ -359,9 +389,11 @@
             else det = 'Saved, but this number is not in the labels. Check the parcel.';
           }
           else if (item.mode === 'cancel' && kind === 'ok') det = 'Marked as cancelled, not picked up.' + (det ? '\n' + det : '');
+          var hi = histItem(item.id); if (hi) hi.saved = !r.duplicate;
           mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
           if (item.mode === state.mode) {
             showResult(kind, r.status || 'SAVED', item.code, det);
+            if (!r.duplicate) offerUndo(item.id);
             if (typeof r.todayCount === 'number') $('count').textContent = r.todayCount;
           }
           if (kind === 'ok') { beep(1200, 90); buzz(60); }
@@ -379,6 +411,42 @@
         setTimeout(pump, 5000);
       });
   }
+  // ---------- removing a wrong scan
+  var rmId = '';
+  function askRemove(id) {
+    var h = histItem(id); if (!h || h.removed) return;
+    rmId = id;
+    $('rmInfo').textContent = h.code + '  (' + (MODES[h.mode] || MODES.packing).name + (h.t ? ', ' + h.t : '') + ')';
+    var d = $('rmDlg'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  function closeRm() { var d = $('rmDlg'); if (d.close) d.close(); else d.removeAttribute('open'); }
+  function doneRemoved(h, count) {
+    h.removed = true; h.saved = false; h.kind = ''; h.text = 'REMOVED';
+    saveHist();
+    showResult('', 'REMOVED', h.code, 'This scan was taken out of the sheet.');
+    if (typeof count === 'number' && h.mode === state.mode) $('count').textContent = count;
+    beep(500, 120);
+  }
+  function removeScan(id) {
+    var h = histItem(id); if (!h || h.removed) return;
+    if (inQueue(id)) {
+      // Not in the sheet yet: just drop it from the waiting list.
+      if (state.sending && state.queue.length && state.queue[0].id === id) { showResult('warn', 'WAIT', h.code, 'This scan is being saved right now. Try Remove again in a moment.'); return; }
+      state.queue = state.queue.filter(function (q) { return q.id !== id; }); saveQueue();
+      doneRemoved(h);
+      return;
+    }
+    showResult('', 'Removing...', h.code, '');
+    post({ action: 'remove', mode: h.mode, code: h.code, by: get(LS.name), key: get(LS.key) })
+      .then(function (r) {
+        if (r && r.ok) { doneRemoved(h, r.todayCount); $('net').textContent = 'Linked to sheet'; return; }
+        if (refused(r)) return;
+        if (r && r.error === 'NOT_FOUND') { doneRemoved(h); showResult('', 'REMOVED', h.code, 'This scan was not in the sheet any more.'); return; }
+        showResult('warn', 'NOT REMOVED', h.code, (r && r.message) || 'The sheet did not remove this scan. Try again.');
+      })
+      .catch(function () { showResult('warn', 'NOT REMOVED', h.code, 'No internet. The scan is still in the sheet. Try Remove again when the connection is back.'); });
+  }
+
   function mark(id, kind, text) {
     for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) { state.hist[i].kind = kind; state.hist[i].text = text; break; }
     saveHist();
@@ -572,6 +640,9 @@
   $('whoBtn').addEventListener('click', openDlg);
   $('dlgCancel').addEventListener('click', closeDlg);
   $('dlgSave').addEventListener('click', function () { set(LS.name, $('nameInput').value.trim().slice(0, 30)); refreshWho(); closeDlg(); });
+  $('rUndo').addEventListener('click', function () { if (undoId) askRemove(undoId); });
+  $('rmNo').addEventListener('click', closeRm);
+  $('rmYes').addEventListener('click', function () { var id = rmId; rmId = ''; closeRm(); if (id) removeScan(id); });
   $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
   $('lockForm').addEventListener('submit', function (e) {
     e.preventDefault();
