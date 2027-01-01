@@ -68,6 +68,20 @@
   ul.hist li.empty { color:var(--muted); justify-content:center; }
   ul.hist li.gone .c, ul.hist li.gone .m { text-decoration:line-through; color:var(--muted); }
   ul.hist .rm { flex:none; font-size:13px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:8px; padding:6px 9px; }
+  .re { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:12px; overflow:hidden; }
+  .re .rehead { display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px; padding:12px; border:0; background:#fff; font-size:15px; font-weight:700; color:var(--ink); text-align:left; }
+  .re .rehead .n { font-weight:700; color:var(--dup); white-space:nowrap; }
+  .re .rebar { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--line); font-size:13px; color:var(--muted); }
+  .re .rebar button { font-size:13px; font-weight:600; padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  .re ul { list-style:none; margin:0; padding:0; max-height:46vh; overflow:auto; }
+  .re li { padding:9px 12px; border-top:1px solid var(--line); font-size:14px; display:flex; gap:10px; align-items:flex-start; }
+  .re li.grp { background:var(--bg); font-weight:700; font-size:13px; color:var(--muted); padding:6px 12px; }
+  .re li.pri { background:#fdeeed; }
+  .re .c { font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:700; word-break:break-all; }
+  .re .m { color:var(--muted); font-size:13px; }
+  .re .tag { margin-left:auto; flex:none; font-size:12px; white-space:nowrap; color:var(--muted); }
+  .re li.pri .tag { color:var(--dup); font-weight:700; }
+  .re li.empty { color:var(--muted); justify-content:center; }
   .older { display:block; width:100%; margin-top:10px; font-size:14px; font-weight:600; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:10px; padding:11px; }
   .result .undo { display:none; margin-top:10px; font-size:14px; font-weight:700; color:var(--dup); background:#fff; border:1px solid #e5b5b0; border-radius:9px; padding:9px 12px; }
   .result .undo.show { display:inline-block; }
@@ -146,6 +160,14 @@
     <div class="code" id="rCode"></div>
     <div class="det" id="rDet">Scan a parcel to begin.</div>
     <button type="button" class="undo" id="rUndo">Wrong scan? Remove it</button>
+  </div>
+
+  <div class="re" id="reBox">
+    <button type="button" class="rehead" id="reToggle" aria-expanded="false"><span>Reattempt list (label downloaded, not packed)</span><span class="n" id="reCount">-</span></button>
+    <div id="rePanel" hidden>
+      <div class="rebar"><span id="reInfo">Pack the PRIORITY ones first.</span><button type="button" id="reRefresh">Refresh</button></div>
+      <ul id="reList"><li class="empty">Loading...</li></ul>
+    </div>
   </div>
 
   <form class="manual" id="manual" autocomplete="off">
@@ -302,7 +324,7 @@
   // The connector checks the password on every scan, so removing this cover gives nothing.
   var unlocked = false;
   function lockPage(msg, err, canType) {
-    unlocked = false;
+    unlocked = false; re.items = []; re.loaded = false; try { renderRe(); } catch (e) {}
     try { if (state.camOn) stopCamera(); } catch (e) {}
     try { var d = $('dlg'); if (d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } } catch (e) {}
     try { var d2 = $('rmDlg'); if (d2.open) { if (d2.close) d2.close(); else d2.removeAttribute('open'); } } catch (e) {}
@@ -328,7 +350,7 @@
   function tryUnlock(pw) {
     $('lockBtn').disabled = true; $('lockBtn').textContent = 'Checking...'; $('lockErr').textContent = '';
     post({ action: 'ping', key: pw }).then(function (r) {
-      if (r && r.ok) { set(LS.key, pw); unlockPage(); $('net').textContent = 'Linked to sheet'; pump(); return; }
+      if (r && r.ok) { set(LS.key, pw); unlockPage(); $('net').textContent = 'Linked to sheet'; pump(); loadRe(); return; }
       if (r && r.error === 'NO_PASSWORD_SET') { lockPage(r.message, '', false); return; }
       lockPage('', r && r.error === 'BAD_TEAM_CODE' ? 'Wrong password.' : 'The sheet did not answer. Try again.');
     }).catch(function (e) {
@@ -404,6 +426,10 @@
             else det = 'Saved, but this number is not in the labels. Check the parcel.';
           }
           else if (item.mode === 'cancel' && kind === 'ok') det = 'Marked as cancelled, not picked up.' + (det ? '\n' + det : '');
+          if (item.mode === 'packing' || item.mode === 'cancel') {
+            var wasPri = reDrop(item.code, r.orderId);
+            if (wasPri && item.mode === 'packing' && kind === 'ok') det = 'PRIORITY order (reattempt) packed.' + (det ? '\n' + det : '');
+          }
           var hi = histItem(item.id); if (hi) hi.saved = !r.duplicate;
           mark(item.id, kind, r.status + (r.sku ? ' - ' + r.sku : '') + (r.marketplace ? ' - ' + r.marketplace : ''));
           if (item.mode === state.mode) {
@@ -426,6 +452,52 @@
         setTimeout(pump, 5000);
       });
   }
+  // ---------- reattempt list (label downloaded, not packed). Kept in memory only, never stored on the phone.
+  var re = { items: [], total: 0, loaded: false, loading: false, time: '' };
+  function renderRe() {
+    var pri = re.items.filter(function (x) { return x.priority; }).length;
+    $('reCount').textContent = re.loaded ? (re.total + (pri ? '  (' + pri + ' priority)' : '')) : '-';
+    var ul = $('reList'); ul.textContent = '';
+    function line(cls, text) { var li = document.createElement('li'); li.className = cls; li.textContent = text; ul.appendChild(li); }
+    if (!re.loaded) { line('empty', re.loading ? 'Loading...' : 'Tap Refresh to load the list.'); return; }
+    if (!re.items.length) { line('empty', 'Nothing pending. Every label has been packed.'); return; }
+    var sorted = re.items.slice().sort(function (a, b) { return (b.priority - a.priority) || String(a.marketplace + a.courier).localeCompare(String(b.marketplace + b.courier)); });
+    var last = '';
+    sorted.forEach(function (x) {
+      var g = (x.priority ? 'PRIORITY  -  ' : '') + x.marketplace + ' / ' + x.courier;
+      if (g !== last) { line('grp', g + '  (' + sorted.filter(function (y) { return y.priority === x.priority && y.marketplace === x.marketplace && y.courier === x.courier; }).length + ')'); last = g; }
+      var li = document.createElement('li'); if (x.priority) li.className = 'pri';
+      var mid = document.createElement('div');
+      var c = document.createElement('div'); c.className = 'c'; c.textContent = x.awb;
+      var m = document.createElement('div'); m.className = 'm'; m.textContent = [x.sku, x.pieces ? x.pieces + ' pc' : '', x.seller].filter(Boolean).join('  -  ');
+      mid.appendChild(c); mid.appendChild(m);
+      var t = document.createElement('span'); t.className = 'tag'; t.textContent = x.priority ? (x.days + (String(x.days) === '1' ? ' day' : ' days')) : String(x.date).slice(0, 6);
+      li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+    });
+    if (re.total > re.items.length) line('empty', 'Showing ' + re.items.length + ' of ' + re.total + '.');
+  }
+  function loadRe() {
+    if (!unlocked || re.loading) return;
+    re.loading = true; $('reInfo').textContent = 'Loading...'; if (!re.loaded) renderRe();
+    post({ action: 'reattempts', key: get(LS.key) }).then(function (r) {
+      re.loading = false;
+      if (r && r.ok) { re.items = r.items || []; re.total = r.total || re.items.length; re.loaded = true; re.time = String(r.time || '').slice(11, 16); $('reInfo').textContent = 'Pack the PRIORITY ones first.' + (re.time ? '  Updated ' + re.time : ''); renderRe(); return; }
+      if (refused(r)) return;
+      $('reInfo').textContent = (r && r.message) || 'The sheet did not send the list. Tap Refresh.'; renderRe();
+    }).catch(function () { re.loading = false; $('reInfo').textContent = 'No internet. Tap Refresh when the connection is back.'; renderRe(); });
+  }
+  // A parcel that has just been packed or cancelled leaves the list at once. Returns true when it was a priority one.
+  function reDrop(code, orderId) {
+    var c = String(code || '').toUpperCase(), o = String(orderId || '').toUpperCase(), pri = false, n = re.items.length;
+    re.items = re.items.filter(function (x) {
+      var hit = String(x.awb).toUpperCase() === c || (x.alt && String(x.alt).toUpperCase() === c) || (x.orderId && String(x.orderId).toUpperCase() === c) || (o && String(x.orderId).toUpperCase() === o);
+      if (hit && x.priority) pri = true;
+      return !hit;
+    });
+    if (re.items.length !== n) { re.total = Math.max(0, re.total - (n - re.items.length)); renderRe(); }
+    return pri;
+  }
+
   // ---------- removing a wrong scan
   var rmId = '', rmCode = null;
   function askRemoveCode(mode, code) {
@@ -690,6 +762,11 @@
   });
   $('oldNo').addEventListener('click', closeOld);
   $('oldYes').addEventListener('click', function () { var v = $('oldInput').value.trim(); if (!v) return; closeOld(); removeByCode(state.mode, v); });
+  $('reToggle').addEventListener('click', function () {
+    var open = $('rePanel').hidden; $('rePanel').hidden = !open; this.setAttribute('aria-expanded', String(open));
+    if (open) loadRe();
+  });
+  $('reRefresh').addEventListener('click', loadRe);
   $('rmNo').addEventListener('click', closeRm);
   $('rmYes').addEventListener('click', function () { var id = rmId, c = rmCode; rmId = ''; rmCode = null; closeRm(); if (id) removeScan(id); else if (c) removeByCode(c.mode, c.code); });
   $('dlgLock').addEventListener('click', function () { del(LS.key); closeDlg(); lockPage(); });
@@ -713,7 +790,7 @@
     // and let the sheet confirm the password. If the sheet refuses it, the page locks again.
     unlockPage();
     post({ action: 'ping', key: get(LS.key) }).then(function (r) {
-      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); }
+      if (r && r.ok) { $('net').textContent = 'Linked to sheet'; pump(); loadRe(); }
       else if (!refused(r)) $('net').textContent = 'Sheet not answering';
     }).catch(function () { $('net').textContent = 'No internet'; });
   }
