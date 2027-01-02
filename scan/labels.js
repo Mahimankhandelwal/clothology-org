@@ -1,7 +1,8 @@
 /* Reads marketplace shipping-label PDFs inside the page (no upload anywhere).
    Needs pdf.min.js (pdfjsLib) and a barcode detector with a detect(canvas) method.
    LabelReader.parse(arrayBuffer, fileName, detector) -> Promise<{ parcels, skipped, problems }>
-   Same rules as the Python reader used for the first loads (scripts/parse_labels.py). */
+   Same rules as the Python reader used for the first loads (scripts/parse_labels.py).
+   Formats: Flipkart, Myntra, Meesho, Snapdeal, Vaaree, and Amazon "Label + Invoice" files. */
 (function () {
   'use strict';
 
@@ -168,12 +169,66 @@
     return { marketplace: 'Snapdeal', courier: courier, awb: main[0] || '', order: sub, items: [[sku, qty]], warn: warn, alt: slp[0] || '' };
   }
 
+  // ---- Amazon (Easy Ship "Label + Invoice" file)
+  // The label page is a picture with no text, so only its barcode (the AWB) can be read from it.
+  // Seller, order number, SKU and quantity come from the invoice page(s) that follow the label.
+  // One label can be followed by two or more invoices (two orders in one box) and an invoice can run over two pages.
+  var AMZ_MONEY = '(?:-?\\u20B9\\s?)?-?[\\d,]*\\d\\.\\d{2}';
+  // unit price, (discount), QTY, net amount, tax rate  ->  "\u20B9856.19 \u20B90.00 1 \u20B9856.19 5%"
+  var AMZ_ROW = new RegExp(AMZ_MONEY + '\\s+(?:' + AMZ_MONEY + '\\s+)?(\\d{1,3})\\s+' + AMZ_MONEY + '\\s+\\d{1,2}(?:\\.\\d+)?\\s?%');
+  function isAmazonInvoice(text) {
+    if (!/Amazon/i.test(text)) return '';
+    if (/Order Number\s*:/.test(text) && /Invoice Number\s*:/.test(text)) return 'first';
+    if (/Tax Invoice/.test(text) && /Page\s+\d+\s+of\s+\d+/.test(text) && /Amazon Seller Services/.test(text)) return 'more';
+    return '';
+  }
+  function amazonItems(text) {
+    // every product row of the invoice ends with its "HSN:" line
+    var parts = text.split(/HSN\s*:\s*\d+/), items = [];
+    for (var i = 0; i < parts.length - 1; i++) {
+      var b = parts[i].replace(/\s+/g, ' ');
+      var q = AMZ_ROW.exec(b), qty = q ? parseInt(q[1], 10) : null;
+      var rest = (q ? b.replace(q[0], ' ') : b).replace(new RegExp(AMZ_MONEY, 'g'), ' ').replace(/\d{1,2}(?:\.\d+)?\s?%/g, ' ').replace(/\b(?:IGST|CGST|SGST|UTGST|CESS)\b/g, ' ');
+      // the SKU is printed in brackets after the ASIN:  B0DPCQCH7R ( PDC-58 )
+      var m = /\bB0[A-Z0-9]{8}\b\s*\(\s*([^()]{1,60}?)\s*\)/.exec(rest), sku = '';
+      if (m) sku = m[1];
+      else { var all = rest.match(/\(\s*[^()]{1,60}?\s*\)/g); if (all) sku = all[all.length - 1].replace(/^\(\s*|\s*\)$/g, ''); }
+      sku = sku.replace(/\s+/g, ' ').replace(/\s*-\s*/g, '-').trim();   // a long SKU can break over two lines at a hyphen
+      items.push([sku, qty]);
+    }
+    return items;
+  }
+  function amazonInvoice(p, text, pageNo, kind) {
+    var a = p._amz;
+    a.inv++; a.last = pageNo;
+    if (p.pages.length < 6) p.pages.push(pageNo);
+    var s = sellerOf(text);
+    if (s) { if (p.seller && p.seller !== s) p.warn.push('two different sellers on the invoices of one label'); else p.seller = s; }
+    var o = /Order Number\s*:\s*(\d{3}-\d{7}-\d{7})/.exec(text);
+    if (o && a.orders.indexOf(o[1]) < 0) { a.orders.push(o[1]); p.order = a.orders.join(', '); }
+    else if (kind === 'first' && !o) p.warn.push('Amazon order number not read on page ' + pageNo);
+    amazonItems(text).forEach(function (it) { p.items.push(it); });
+  }
+
   function parse(buffer, fileName, detector, onProgress) {
     var parcels = [], skipped = [], problems = [];
     return window.pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false }).promise.then(function (pdf) {
       var n = pdf.numPages, i = 0;
       function next() {
-        if (i >= n) return { parcels: parcels, skipped: skipped, problems: problems, pages: n };
+        if (i >= n) {
+          parcels.forEach(function (p) {
+            if (!p._amz) return;
+            if (!p._amz.inv) p.warn.push('Amazon label has no invoice page after it (download "Label + Invoice" from Amazon)');
+            else {
+              if (!p.seller) p.warn.push('seller GSTIN not recognised');
+              if (!p.order) p.warn.push('no Amazon order number');
+              if (!p.items.length || p.items.some(function (it) { return !it[0] || it[1] == null; })) p.warn.push('items problem');
+            }
+            p.warn.forEach(function (w) { problems.push('page ' + p.page + ': ' + w); });
+            delete p._amz;
+          });
+          return { parcels: parcels, skipped: skipped, problems: problems, pages: n };
+        }
         i++;
         var pageNo = i;
         if (onProgress) onProgress(pageNo, n);
@@ -196,6 +251,14 @@
               return;
             }
             else if (text.indexOf('Handover Report') >= 0 && text.indexOf('Shipment tracking ID') >= 0) { skipped.push('page ' + pageNo + ': Amazon handover report'); return; }
+            else if (isAmazonInvoice(text)) {
+              // an Amazon invoice page belongs to the Amazon label just before it
+              var ap = parcels[parcels.length - 1];
+              if (ap && ap._amz && ap._amz.last === pageNo - 1) amazonInvoice(ap, text, pageNo, isAmazonInvoice(text));
+              else problems.push('page ' + pageNo + ': Amazon invoice without its label page before it');
+              return;
+            }
+            else if (text.replace(/\s+/g, '').length < 12) kind = 'amazon';   // a picture-only page: an Amazon label if it carries a barcode
             else { problems.push('page ' + pageNo + ': not a label format this page knows'); return; }
             var vp = page.getViewport({ scale: 3 });
             var canvas = document.createElement('canvas'); canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
@@ -205,6 +268,15 @@
             }).then(function (found) {
               canvas.width = canvas.height = 1;
               var codes = codesOf(found), r;
+              if (kind === 'amazon') {
+                var nums = codes.c128.filter(function (c) { return /^\d{10,20}$/.test(c); });
+                if (!nums.length) { problems.push('page ' + pageNo + ': not a label format this page knows'); return; }
+                r = { marketplace: 'Amazon', courier: 'ATSPL', awb: nums[0], order: '', items: [], alt: '', seller: '',
+                      warn: nums.length === 1 ? [] : ['expected 1 tracking barcode, got ' + nums.join(',')],
+                      file: fileName, page: pageNo, pages: [pageNo], _amz: { inv: 0, last: pageNo, orders: [] } };
+                parcels.push(r);   // checked at the end of the file, after its invoice pages are read
+                return;
+              }
               if (kind === 'flipkart') r = parseFlipkart(text, codes);
               else if (kind === 'myntra') r = parseMyntra(text, codes);
               else if (kind === 'vaaree') r = parseVaaree(text, codes);
@@ -225,5 +297,5 @@
     });
   }
 
-  window.LabelReader = { parse: parse, _debug: { runsOf: runsOf, wordsOf: wordsOf, linesOf: linesOf } };
+  window.LabelReader = { parse: parse, _debug: { runsOf: runsOf, wordsOf: wordsOf, linesOf: linesOf, amazonItems: amazonItems } };
 })();
