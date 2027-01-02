@@ -198,9 +198,11 @@
     </div>
     <div class="actions">
       <button type="button" class="btn" id="printBtn" disabled>Print labels</button>
+      <button type="button" class="btn light" id="pdfBtn" disabled>Download PDF</button>
       <button type="button" class="btn light" id="clearBtn" disabled>Clear</button>
       <span class="sum" id="batchList"></span>
     </div>
+    <div class="msg" id="pdfMsg" role="status" aria-live="polite"></div>
     <p class="hint" id="printHint">In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.</p>
     <div id="sheet"></div>
   </section>
@@ -429,18 +431,21 @@
   }
   function sizeNow() { var id = $('sizeSel').value; for (var i = 0; i < SIZES.length; i++) if (SIZES[i].id === id) return SIZES[i]; return SIZES[0]; }
   function mm(v) { return (Math.round(v * 100) / 100) + 'mm'; }
-  var LOGO = 'logo.png'; (new Image()).src = LOGO;                    // loaded once, before any label is drawn
+  var LOGO = 'logo.png', LOGO_IMG = new Image(); LOGO_IMG.src = LOGO;  // loaded once, before any label is drawn
   // Printed on the sticker: brand logo, collection, design code, colour, what is in the packet, and SINGLE for single size only.
   // No range prefix (PDC, QPDC, DPDC) and no other size. Buy date and supplier are only inside the code.
-  function labelNode(batch, packet, sz) {
+  // k: the same label drawn k times larger. 1 on the page; the PDF maker draws a large hidden copy to take exact measurements from.
+  function labelNode(batch, packet, sz, k) {
+    k = k || 1;
     var tall = sz.h > sz.w, compact = !tall && sz.w <= 60 && sz.w / sz.h < 1.7;     // compact: a small, nearly square sticker such as 50 x 35
-    var u = compact ? sz.w / 84 : (tall ? sz.w : sz.h) / 50;         // everything scales from a 50 mm side
-    var pad = 3 * u, qrSide = tall ? sz.w - 2 * pad : compact ? Math.min(sz.h - 2 * pad, sz.w * 0.44) : sz.h - 2 * pad;   // compact: the code keeps 44% of the width, the words get the rest
-    var textW = tall ? sz.w - 2 * pad : sz.w - qrSide - 3 * pad;
+    var W = sz.w * k, H = sz.h * k;
+    var u = (compact ? sz.w / 84 : (tall ? sz.w : sz.h) / 50) * k;   // everything scales from a 50 mm side
+    var pad = 3 * u, qrSide = tall ? W - 2 * pad : compact ? Math.min(H - 2 * pad, W * 0.44) : H - 2 * pad;   // compact: the code keeps 44% of the width, the words get the rest
+    var textW = tall ? W - 2 * pad : W - qrSide - 3 * pad;
     var lc = S.labelCode(batch.sku), bundle = batch.pack === 'bundle';
     var each = bundle ? ((batch.eachOf && batch.eachOf[packet]) || batch.each) : 1;      // bundles of one lot can hold different pieces after a take
     var box = el('div', 'label' + (tall ? ' tall' : ''));
-    box.style.width = mm(sz.w); box.style.height = mm(sz.h); box.style.padding = mm(pad); box.style.gap = mm(pad);
+    box.style.width = mm(W); box.style.height = mm(H); box.style.padding = mm(pad); box.style.gap = mm(pad);
     var q = el('div', 'qr'); q.style.width = mm(qrSide); q.style.height = mm(qrSide); if (compact) q.style.alignSelf = 'center';
     q.innerHTML = qrSvg(bundle
       ? S.encodeBundle({ bundle: packet, qty: each, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate })
@@ -496,16 +501,24 @@
   // gap and edge of a two-across roll, as the team measured them; kept on this phone or computer
   function adjust() {
     var num = function (id, key, dflt) { var v = parseFloat($(id).value); if (!(v >= 0 && v <= 10)) { v = parseFloat(S.get(key)); if (!(v >= 0 && v <= 10)) v = dflt; } return v; };
-    return { gap: num('gapMm', K.gap, 3), left: num('leftMm', K.left, 2) };
+    return { gap: num('gapMm', K.gap, 3), left: num('leftMm', K.left, 1) };     // 1 + 50 + 3 + 50 + 1 = 105 mm, a common two-across roll and inside the 105.7 mm a 4 inch printer prints
+  }
+  var MAX_PRINT_MM = 105.7;                                                   // the widest line a 4 inch, 300 dpi printer such as the TSC DA310 can print
+  function pageSize(sz, adj) {
+    var across = sz.across || 1;
+    return { w: across > 1 ? Math.round((2 * adj.left + across * sz.w + (across - 1) * adj.gap) * 10) / 10 : sz.w, h: sz.h, across: across };
   }
   function drawLabels() {
     var sz = sizeNow(), sheet = $('sheet'), count = 0, across = sz.across || 1, adj = adjust();
-    var pageW = across > 1 ? Math.round((2 * adj.left + across * sz.w + (across - 1) * adj.gap) * 10) / 10 : sz.w;
+    var pageW = pageSize(sz, adj).w;
     $('pageStyle').textContent = '@page { size: ' + pageW + 'mm ' + sz.h + 'mm; margin: 0; }';
     $('adjWrap').hidden = across < 2;
-    $('printHint').textContent = across > 1
+    $('printHint').textContent = (across > 1
       ? 'In the print window choose the label printer, paper size ' + pageW + ' x ' + sz.h + ' mm (the full width of the roll), margins None, scale 100. One row of two stickers is one page.'
-      : 'In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.';
+      : 'In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.')
+      + ' Download PDF saves the same pages as a file, each page ' + pageW + ' x ' + sz.h + ' mm: open it on the computer that has the label printer and print at Actual size.'
+      + (pageW > MAX_PRINT_MM ? ' This row is ' + pageW + ' mm wide, and a 4 inch printer such as the TSC DA310 prints at most ' + MAX_PRINT_MM + ' mm across: measure the roll and correct the two numbers.' : '');
+    note('pdfMsg', '', '');
     sheet.textContent = '';
     var frag = document.createDocumentFragment(), nodes = [];
     state.made.forEach(function (b) { b.packets.forEach(function (p) { nodes.push(labelNode(b, p, sz)); count++; }); });
@@ -518,7 +531,7 @@
     } else nodes.forEach(function (n) { frag.appendChild(n); });
     sheet.appendChild(frag);
     $('printCount').textContent = count ? count + ' labels' : '';
-    $('printBtn').disabled = !count; $('clearBtn').disabled = !count;
+    $('printBtn').disabled = !count; $('pdfBtn').disabled = !count; $('clearBtn').disabled = !count;
     $('batchList').textContent = state.made.map(function (b) {
       if (b.picked) return (b.packets.length === 1 ? b.packets[0] : b.packets.length + ' of ' + b.batch) + '  ' + b.sku + ' x ' + b.packets.length;
       return (b.single ? b.packets[0] : b.batch) + '  ' + b.sku + (b.pack === 'bundle' ? (b.single ? '  bundle of ' + b.each : ' x ' + b.packets.length + ' bundles') : ' x ' + b.packets.length);
@@ -527,6 +540,152 @@
 
   // ---------- print again
   function sameLot(a, b) { return a.batch === b.batch && (!a.single && !b.single || (a.single && b.single && a.packets[0] === b.packets[0])); }
+  // ---------- PDF of the labels shown, page for page as the printer gets them
+  // Made here on the phone or computer; nothing is sent anywhere. Each label is drawn once more, hidden and four times larger, by the same
+  // labelNode that draws it on the page, and every mark is read off that copy: the squares of the code, the logo, each letter at its own place.
+  // So the file follows the page, and tiny letters are measured without the rounding a screen does.
+  // One page is one sticker, or one row of two on a two-across roll, in true millimetres. Lines are exact at any printer sharpness (203 or 300 dpi).
+  function pdfOfLabels() {
+    var sz = sizeNow(), adj = adjust(), pg = pageSize(sz, adj), PT = 72 / 25.4;
+    var labels = [];
+    state.made.forEach(function (b) { b.packets.forEach(function (p) { labels.push([b, p]); }); });
+    var host = document.createElement('div'); host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none';
+    document.body.appendChild(host);
+    var probe = document.createElement('canvas').getContext('2d'), rg = document.createRange();
+    var WIN = { 8211: 150, 8212: 151, 8216: 145, 8217: 146, 8220: 147, 8221: 148, 8226: 149, 8364: 128 };   // a few marks the PDF letter set keeps at other numbers
+    function n(v) { return String(Math.round(v * 100) / 100); }
+    function letter(ch) {
+      var c = ch.charCodeAt(0); c = WIN[c] || (c > 255 || c < 32 ? 63 : c);
+      return c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : String.fromCharCode(c);
+    }
+    function labelOps(lot, x0) {
+      var box = labelNode(lot[0], lot[1], sz, 4); host.appendChild(box);
+      var R = box.getBoundingClientRect(), f = sz.w / R.width;                 // millimetres on the sticker for one pixel of the hidden copy
+      // on the screen a dashed line runs round the sticker and pushes everything in by its own width; on paper there is no line
+      function X(px) { return (x0 + (px - R.left - box.clientLeft) * f) * PT; }
+      function Y(px) { return (pg.h - (px - R.top - box.clientTop) * f) * PT; }   // a PDF counts upward from the bottom edge
+      var o = 'q ' + n(x0 * PT) + ' 0 ' + n(sz.w * PT) + ' ' + n(pg.h * PT) + ' re W n\n';          // nothing leaves its own sticker
+      // the code: its dark squares, all in one shape so no hairline shows between them
+      var svg = box.querySelector('.qr svg'), path = svg && svg.querySelector('path');
+      if (path) {
+        var q = svg.getBoundingClientRect(), m = q.width * f * PT / svg.viewBox.baseVal.width, re = /M(\d+) (\d+)h(\d+)/g, hit;
+        o += 'q ' + n(m) + ' 0 0 ' + n(-m) + ' ' + n(X(q.left)) + ' ' + n(Y(q.top)) + ' cm 0 g\n';
+        while ((hit = re.exec(path.getAttribute('d')))) o += hit[1] + ' ' + hit[2] + ' ' + hit[3] + ' 1 re\n';
+        o += 'f Q\n';
+      }
+      var im = box.querySelector('img.logo');
+      if (im && mask) {
+        var L = im.getBoundingClientRect();
+        o += 'q 0 g ' + n(L.width * f * PT) + ' 0 0 ' + n(L.height * f * PT) + ' ' + n(X(L.left)) + ' ' + n(Y(L.bottom)) + ' cm /Lg Do Q\n';
+      }
+      [].forEach.call(box.querySelectorAll('.coll,.cap,.design,.single,.colour,.bundle,.contents,.pk'), function (el) {
+        var cs = getComputedStyle(el), mono = /courier|mono/i.test(cs.fontFamily), white = /^rgba?\(255, ?255, ?255/.test(cs.color);
+        if (/^rgba?\(0, ?0, ?0(, ?1)?\)$/.test(cs.backgroundColor)) {           // the black band behind SINGLE and BUNDLE
+          var b = el.getBoundingClientRect();
+          o += '0 g ' + n(X(b.left)) + ' ' + n(Y(b.bottom)) + ' ' + n(b.width * f * PT) + ' ' + n(b.height * f * PT) + ' re f\n';
+        }
+        // how far down its line a letter stands, for this typeface
+        var base = mono ? 0.74 : 0.81;
+        try {
+          probe.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+          var tm = probe.measureText('Hg'), up = tm.fontBoundingBoxAscent, down = tm.fontBoundingBoxDescent;
+          if (up > 0 && down > 0) base = up / (up + down);
+        } catch (e) {}
+        var t = '', walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), node;
+        while ((node = walk.nextNode())) {
+          var txt = node.nodeValue;
+          for (var k = 0; k < txt.length; k++) {
+            if (/\s/.test(txt[k])) continue;
+            rg.setStart(node, k); rg.setEnd(node, k + 1);
+            var r = rg.getBoundingClientRect(); if (!r.width || !r.height) continue;
+            t += '1 0 0 1 ' + n(X(r.left)) + ' ' + n(Y(r.top + r.height * base)) + ' Tm (' + letter(txt[k]) + ') Tj\n';
+          }
+        }
+        // the number line: its typeface is thin in some PDF readers, so each letter is also outlined, which thickens it everywhere
+        var fs = parseFloat(cs.fontSize) * f * PT, ink = white ? '1' : '0';
+        if (t) o += 'BT ' + ink + ' g ' + (mono ? ink + ' G ' + n(fs * 0.035) + ' w 2 Tr /F2 ' : '0 Tr /F1 ') + n(fs) + ' Tf\n' + t + 'ET\n';
+      });
+      host.removeChild(box);
+      return o + 'Q\n';
+    }
+    var mask = logoMask(), pages = [];
+    for (var i = 0; i < labels.length; i += pg.across) {
+      var ops = '';
+      for (var j = 0; j < pg.across && i + j < labels.length; j++) ops += labelOps(labels[i + j], pg.across > 1 ? adj.left + j * (sz.w + adj.gap) : 0);
+      pages.push(ops);
+    }
+    document.body.removeChild(host);
+    // the file itself: catalogue, page list, two typefaces every PDF reader has, the logo, then each page with its drawing
+    var parts = [], at = 0, where = [];
+    function put(x) { var u = typeof x === 'string' ? bytesOf(x) : x; parts.push(u); at += u.length; }
+    function obj(id, body, stream) {
+      where[id] = at;
+      put(id + ' 0 obj\n' + body + (stream ? '\nstream\n' : '\nendobj\n'));
+      if (stream) { put(stream); put('\nendstream\nendobj\n'); }
+    }
+    var first = 6, kids = pages.map(function (p, i) { return (first + 2 * i) + ' 0 R'; }).join(' ');
+    put('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + kids + '] /MediaBox [0 0 ' + n(pg.w * PT) + ' ' + n(pg.h * PT) + ']'
+         + ' /Resources << /Font << /F1 3 0 R /F2 4 0 R >>' + (mask ? ' /XObject << /Lg 5 0 R >>' : '') + ' >> >>');
+    obj(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    obj(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>');
+    if (mask) obj(5, '<< /Type /XObject /Subtype /Image /Width ' + mask.w + ' /Height ' + mask.h + ' /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Length ' + mask.bits.length + ' >>', mask.bits);
+    else obj(5, '<< >>');
+    pages.forEach(function (ops, i) {
+      var body = bytesOf(ops);
+      obj(first + 2 * i, '<< /Type /Page /Parent 2 0 R /Contents ' + (first + 2 * i + 1) + ' 0 R >>');
+      obj(first + 2 * i + 1, '<< /Length ' + body.length + ' >>', body);
+    });
+    var count = first + 2 * pages.length, start = at, x = 'xref\n0 ' + count + '\n0000000000 65535 f \n';
+    for (var id = 1; id < count; id++) x += ('0000000000' + where[id]).slice(-10) + ' 00000 n \n';
+    put(x + 'trailer\n<< /Size ' + count + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n');
+    var all = new Uint8Array(at), pos = 0;
+    parts.forEach(function (u) { all.set(u, pos); pos += u.length; });
+    return { bytes: all, pages: pages.length, labels: labels.length, w: pg.w, h: pg.h };
+  }
+  function bytesOf(s) { var u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; }
+  // the logo as pure black dots, one bit each, so a thermal head prints it with clean edges
+  var logoBits;
+  function logoMask() {
+    if (logoBits !== undefined) return logoBits;
+    var im = LOGO_IMG;
+    if (!im.complete || !im.naturalWidth) return null;                        // not loaded: the file is made without the logo, and asked again next time
+    try {
+      var w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0);
+      var px = g.getImageData(0, 0, w, h).data, row = Math.ceil(w / 8), bits = new Uint8Array(row * h);
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+        var p = (y * w + x) * 4;
+        if (px[p] + px[p + 1] + px[p + 2] >= 384) bits[y * row + (x >> 3)] |= 128 >> (x & 7);     // a light dot is left unprinted
+      }
+      logoBits = { w: w, h: h, bits: bits };
+    } catch (e) { logoBits = null; }
+    return logoBits;
+  }
+  function savePdf() {
+    var made;
+    try { made = pdfOfLabels(); } catch (e) { note('pdfMsg', 'bad', 'The PDF could not be made on this phone or computer. Use Print labels instead.'); return; }
+    if (!made.pages) return;
+    var d = new Date(), two = function (v) { return ('0' + v).slice(-2); };
+    var name = 'labels-' + made.labels + '-' + sizeNow().w + 'x' + sizeNow().h + '-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '-' + two(d.getHours()) + two(d.getMinutes()) + '.pdf';
+    var blob = new Blob([made.bytes], { type: 'application/pdf' });
+    var said = name + ': ' + made.labels + (made.labels === 1 ? ' label' : ' labels') + ' on ' + made.pages + (made.pages === 1 ? ' page' : ' pages') + ' of ' + made.w + ' x ' + made.h + ' mm.';
+    function download() {
+      var a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = name; a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      note('pdfMsg', 'ok', said + ' Look in Downloads.');
+    }
+    // an iPhone or iPad saves a file through its share sheet (Save to Files, AirDrop, WhatsApp, Print)
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), file = null;
+    try { file = new File([blob], name, { type: 'application/pdf' }); } catch (e) {}
+    if (ios && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] }).then(function () { note('pdfMsg', 'ok', said); }, function (e) { if (!e || e.name !== 'AbortError') download(); });
+    } else download();
+  }
+
   // q: what was typed. A packet number brings back that one label, several numbers (comma or space between) bring back each of them,
   // a batch number (B...) the whole batch, a bundle number that bundle's label. whole: true = always the whole batch (links from the scan page).
   function reprint(q, whole) {
@@ -598,6 +757,10 @@
     var waits = [].map.call(document.querySelectorAll('#sheet img'), function (im) { return im.complete ? null : new Promise(function (ok) { im.onload = im.onerror = ok; }); });
     Promise.all(waits).then(function () { window.print(); });
   });
+  $('pdfBtn').addEventListener('click', function () {
+    if (LOGO_IMG.complete) savePdf();                                          // straight away when the logo is loaded, so the phone still treats it as the tap
+    else LOGO_IMG.onload = LOGO_IMG.onerror = function () { LOGO_IMG.onload = LOGO_IMG.onerror = null; savePdf(); };
+  });
   $('clearBtn').addEventListener('click', function () { state.made = []; drawLabels(); note('makeMsg', '', ''); });
   $('sizeSel').addEventListener('change', function () { S.set(K.size, this.value); drawLabels(); });
   [['gapMm', K.gap], ['leftMm', K.left]].forEach(function (x) {
@@ -638,7 +801,7 @@
   window.addEventListener('stockbatch', function (e) { fromLink(e.detail.batch, e.detail.bundle); });
 
   // used by the page tests: draws given batches without touching the sheet
-  window.StockLabels = { show: function (batches) { state.made = batches; drawLabels(); } };
+  window.StockLabels = { show: function (batches) { state.made = batches; drawLabels(); }, pdf: pdfOfLabels };   // for checks: show labels, make the PDF without saving it
 })();
 </script>
 </body>
