@@ -95,14 +95,18 @@
   }
   function parseMyntra(text, codes) {
     var first = (text.split('\n')[0] || '').trim().split(/\s+/)[0] || '';
-    var awb = codes.c128[0] || '', courier;
-    if (awb.indexOf('MYE') === 0) courier = 'Mye ekart';
+    // A Myntra label sent by Shadowfax carries two barcodes: the Myntra number (MYS...) on top and the Shadowfax number (SF...) below.
+    var my = codes.c128.filter(function (c) { return /^MY[A-Z]/.test(c); });
+    var awb = my[0] || codes.c128[0] || '', courier;
+    var other = codes.c128.filter(function (c) { return c !== awb; });
+    if (/^shadowfax/i.test(first)) courier = 'Shadowfax';
+    else if (awb.indexOf('MYE') === 0) courier = 'Mye ekart';
     else if (awb.indexOf('MYS') === 0) courier = 'Mys ekart';
     else courier = first;
     var items = [], re = /\[([^\]]+)\]/g, m;
     while ((m = re.exec(text))) items.push([m[1].replace(/\s+/g, ' ').trim().replace(/\s+-\s+\S+\s*$/, ''), 1]);
-    var warn = codes.c128.length === 1 ? [] : ['expected 1 Code128, got ' + codes.c128.join(',')];
-    return { marketplace: 'Myntra', courier: courier, awb: awb, order: '', items: items, warn: warn, alt: '' };
+    var warn = (codes.c128.length === 1 || codes.c128.length === 2) ? [] : ['expected 1 or 2 Code128, got ' + codes.c128.join(',')];
+    return { marketplace: 'Myntra', courier: courier, awb: awb, order: '', items: items, warn: warn, alt: other[0] || '' };
   }
   function parseVaaree(text, codes) {
     var courier = /Courier Name:\s*(.+)/.exec(text), awb = /Courier AWB No:\s*(\S+)/.exec(text), order = /Order ID:\s*(\S+)/.exec(text);
