@@ -79,6 +79,17 @@
   details summary { cursor:pointer; font-size:15px; color:var(--navy); font-weight:600; padding:12px 0; min-height:44px; }
   details > div { margin-top:10px; }
   .hint { font-size:14px; color:var(--muted); line-height:1.5; margin:8px 0 0; }
+  /* labels made by mistake: the lots this phone made in the last few minutes, each with its Cancel buttons */
+  #mineBox { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  #mineBox h3 { font-size:15px; margin:0 0 4px; }
+  ul.mine { list-style:none; margin:0; padding:0; }
+  ul.mine li { padding:10px 0; border-top:1px solid var(--line); }
+  ul.mine li:first-child { border-top:0; }
+  ul.mine .what { font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  ul.mine .what small { font-weight:400; color:var(--muted); font-size:14px; }
+  ul.mine .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  ul.mine .row input { min-height:var(--tap); width:150px; font-size:16px; padding:8px 10px; border:1.5px solid var(--field); border-radius:10px; font-family:inherit; }
+  ul.mine button.btn.armed { background:var(--bad); border-color:var(--bad); color:#fff; }
   .tablewrap { overflow-x:auto; }
 
   /* ----- the labels ----- */
@@ -182,6 +193,12 @@
       <span class="sum" id="sum">Nothing added yet.</span>
     </div>
     <div class="msg" id="makeMsg" role="status" aria-live="polite"></div>
+    <div id="mineBox" hidden>
+      <h3>Made by mistake?</h3>
+      <ul class="mine" id="mineList"></ul>
+      <div class="msg" id="mineMsg" role="status" aria-live="polite"></div>
+      <p class="hint">Labels made on this phone or computer can be cancelled here for a few minutes, as long as they have not been scanned. A cancelled label leaves the stock count and can never be scanned, so tear it up if it was printed. After that time, tell the owner.</p>
+    </div>
   </section>
 
   <section id="printArea">
@@ -225,7 +242,7 @@
 (function () {
   'use strict';
   var S = window.Stock, LS = S.LS;
-  var K = { size: 'stock.label.size', loc: 'stock.label.loc', gap: 'stock.label.gap', left: 'stock.label.left' };
+  var K = { size: 'stock.label.size', loc: 'stock.label.loc', gap: 'stock.label.gap', left: 'stock.label.left', mine: 'stock.label.mine' };
   // across: 2 = a roll with two stickers side by side; one printed page is one row of two
   var SIZES = [ { id: '100x50', w: 100, h: 50, name: '100 x 50 mm (wide)' }, { id: '50x100', w: 50, h: 100, name: '50 x 100 mm (tall)' },
                 { id: '75x50', w: 75, h: 50, name: '75 x 50 mm' }, { id: '50x25', w: 50, h: 25, name: '50 x 25 mm' },
@@ -404,6 +421,7 @@
           if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); window.scrollTo(0, 0); finish('Type the team code in the red box at the top, then press Make labels again.'); return; }
           if (!r || !r.ok) { finish((r && r.message) || 'The sheet did not accept ' + ln.p.sku + '.'); return; }
           state.lines.shift(); state.made.push(r); done += r.packets.length;
+          remember(r, ln.reqId);
           note('makeMsg', 'ok', 'Making labels... ' + done + ' ready'); drawLines(); drawLabels(); next();
         })
         .catch(function () { finish('No answer from the sheet. Check the internet and press Make labels again. Labels already made are safe, and nothing will be made twice.'); });
@@ -413,6 +431,82 @@
       if (err) note('makeMsg', 'bad', err + (done ? '\n' + done + ' labels were made and are ready to print below.' : ''));
       else note('makeMsg', 'ok', done + ' labels are ready below. Print them now.' + (common.receiveNow ? ' They are already added to stock.' : allBundle ? ' Scan each bundle IN after sticking its label.' : anyBundle ? ' Scan each packet and each bundle IN after sticking its label.' : ' Scan each packet IN after sticking its label.'));
     }
+  }
+
+  // ---------- labels made by mistake
+  // Each lot made here is remembered on this phone with the id of its request. While a label still carries that id in the sheet nothing
+  // else has happened to it, so the sheet lets this phone cancel it, for the minutes set in the Settings tab. Nothing is erased there:
+  // the label stays as VOID, out of every count.
+  var mine = S.readJSON(K.mine, []), mineArmed = '', mineArmedAt = 0, mineOpen = '', mineBusy = false;
+  function remember(r, reqId) {
+    if (!reqId || !(r.undoMin > 0)) return;
+    var d = new Date();
+    mine.unshift({ batch: r.batch, id: reqId, sku: r.sku, n: r.packets.length, pack: r.pack, each: r.each, until: Date.now() + r.undoMin * 60000,
+                   t: ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) });
+    saveMine();
+  }
+  function saveMine() { mine = mine.filter(function (m) { return m.until > Date.now() && m.n > 0; }).slice(0, 30); S.set(K.mine, JSON.stringify(mine)); drawMine(); }
+  function isArmed(key) { return mineArmed === key && Date.now() - mineArmedAt < 5000; }
+  function drawMine() {
+    var live = mine.filter(function (m) { return m.until > Date.now() && m.n > 0; }), ul = $('mineList');
+    $('mineBox').hidden = !live.length && !$('mineMsg').textContent;
+    ul.textContent = '';
+    live.forEach(function (m) {
+      var li = el('li'), what = el('div', 'what'), row = el('div', 'row'), bundle = m.pack === 'bundle';
+      what.textContent = m.batch + '  ' + m.sku + (bundle ? ' \u00d7 ' + m.n + (m.n === 1 ? ' bundle of ' : ' bundles of ') + m.each : ' \u00d7 ' + m.n) + ' ';
+      var sm = el('small'); sm.textContent = 'made ' + m.t; what.appendChild(sm);
+      var all = el('button', 'btn light' + (isArmed(m.batch) ? ' armed' : '')); all.type = 'button'; all.dataset.act = 'all'; all.dataset.batch = m.batch; all.disabled = mineBusy;
+      all.textContent = isArmed(m.batch) ? 'Tap again to cancel' : (m.n === 1 ? 'Cancel this label' : 'Cancel all ' + m.n);
+      row.appendChild(all);
+      if (m.n > 1) {
+        var one = el('button', 'btn light'); one.type = 'button'; one.dataset.act = 'open'; one.dataset.batch = m.batch; one.disabled = mineBusy;
+        one.textContent = 'Cancel one'; one.setAttribute('aria-expanded', mineOpen === m.batch ? 'true' : 'false');
+        row.appendChild(one);
+      }
+      li.appendChild(what); li.appendChild(row);
+      if (mineOpen === m.batch && m.n > 1) {
+        var r2 = el('div', 'row'), inp = document.createElement('input'), go = el('button', 'btn light' + (isArmed(m.batch + ':one') ? ' armed' : ''));
+        inp.type = 'text'; inp.inputMode = 'numeric'; inp.autocomplete = 'off'; inp.id = 'mineOne'; inp.placeholder = 'Number after No.'; inp.setAttribute('aria-label', 'Number of the label to cancel, as printed after No.');
+        inp.value = mineOneText;
+        go.type = 'button'; go.dataset.act = 'one'; go.dataset.batch = m.batch; go.disabled = mineBusy; go.textContent = isArmed(m.batch + ':one') ? 'Tap again to cancel' : 'Cancel this label';
+        r2.appendChild(inp); r2.appendChild(go); li.appendChild(r2);
+      }
+      ul.appendChild(li);
+    });
+  }
+  var mineOneText = '';
+  function mineTap(act, batch) {
+    if (mineBusy) return;
+    var m = mine.filter(function (x) { return x.batch === batch; })[0]; if (!m) return;
+    if ($('mineOne')) mineOneText = $('mineOne').value.trim();
+    if (act === 'open') { mineOpen = mineOpen === batch ? '' : batch; mineOneText = ''; mineArmed = ''; drawMine(); if ($('mineOne')) $('mineOne').focus(); return; }
+    var one = act === 'one' ? mineOneText.replace(/[\s-]+/g, '') : '', key = batch + (act === 'one' ? ':one' : '');
+    if (act === 'one' && !/^\d{7,10}$/.test(one)) { note('mineMsg', 'bad', 'Type the number printed on the label after No., for example 0000067.'); drawMine(); if ($('mineOne')) $('mineOne').focus(); return; }
+    if (!isArmed(key)) {                   // first tap: ask for a second one
+      mineArmed = key; mineArmedAt = Date.now(); drawMine();
+      setTimeout(drawMine, 5100); return;
+    }
+    mineArmed = ''; mineBusy = true; note('mineMsg', 'ok', 'Cancelling...'); drawMine();
+    S.post({ action: 'cancel', batch: batch, one: one, id: m.id, by: S.get(LS.name) })
+      .then(function (r) {
+        mineBusy = false;
+        if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); window.scrollTo(0, 0); note('mineMsg', 'bad', 'Type the team code in the red box at the top, then try again.'); drawMine(); return; }
+        if (!r || !r.ok) { note('mineMsg', 'bad', (r && r.message) || 'The sheet did not answer properly. Nothing was changed.'); drawMine(); return; }
+        if (r.saved) {
+          var gone = r.cancelled || [];
+          // the cancelled labels leave the print area too, so they are not printed by accident
+          state.made.forEach(function (b) { if (b.batch === r.batch || b.batch === batch) b.packets = b.packets.filter(function (p) { return gone.indexOf(p) < 0; }); });
+          state.made = state.made.filter(function (b) { return b.packets.length; });
+          m.n = one ? m.n - gone.length : 0;      // after "cancel all", anything left of the lot was already scanned and cannot be cancelled here
+          mineOpen = ''; mineOneText = '';
+          drawLabels(); note('mineMsg', 'ok', batch + ' ' + m.sku + ': ' + r.message);
+        } else {
+          if (r.status === 'TOO LATE TO CANCEL' || (!one && r.status === 'ALREADY CANCELLED')) m.n = 0;
+          note('mineMsg', 'bad', r.status + '. ' + (r.message || ''));
+        }
+        saveMine();
+      })
+      .catch(function () { mineBusy = false; note('mineMsg', 'bad', 'No answer from the sheet. Nothing was changed. Check the internet and try again.'); drawMine(); });
   }
 
   // ---------- drawing
@@ -757,6 +851,8 @@
     var waits = [].map.call(document.querySelectorAll('#sheet img'), function (im) { return im.complete ? null : new Promise(function (ok) { im.onload = im.onerror = ok; }); });
     Promise.all(waits).then(function () { window.print(); });
   });
+  $('mineList').addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('button[data-act]') : null; if (b) mineTap(b.dataset.act, b.dataset.batch); });
+  setInterval(drawMine, 20000);                                                // a lot leaves the list when its minutes are over
   $('pdfBtn').addEventListener('click', function () {
     if (LOGO_IMG.complete) savePdf();                                          // straight away when the logo is loaded, so the phone still treats it as the tap
     else LOGO_IMG.onload = LOGO_IMG.onerror = function () { LOGO_IMG.onload = LOGO_IMG.onerror = null; savePdf(); };
@@ -797,6 +893,7 @@
       if (batch && bundle && state.made.length >= 2) note('reMsg', 'ok', 'The packet labels for the pieces taken out and the fresh bundle label are shown above, ready to print. Stick the fresh bundle label over the old one.');
     }).catch(function () { note('reMsg', 'bad', 'No answer from the sheet. Check the internet and try again.'); });
   }
+  saveMine();
   fromLink(S.startBatch, S.startBundle);
   window.addEventListener('stockbatch', function (e) { fromLink(e.detail.batch, e.detail.bundle); });
 

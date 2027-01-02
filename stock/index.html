@@ -99,6 +99,13 @@
   ul.hist .c { font-weight:700; }
   ul.hist .m { color:var(--muted); font-size:14px; line-height:1.4; }
   ul.hist .c { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  ul.hist li > div { flex:1; min-width:0; }
+  ul.hist .dot.undone { background:#9aa3ad; }
+  ul.hist li.undone .c { text-decoration:line-through; color:var(--muted); }
+  /* Undo: on the card of the scan just saved and beside each scan in the list, for the minutes the sheet allows. Two taps, so a slip of the thumb undoes nothing. */
+  ul.hist .undo { flex:none; align-self:center; min-height:44px; min-width:68px; padding:0 12px; border-radius:10px; border:1.5px solid var(--line); background:#fff; color:var(--ink); font-size:14px; font-weight:700; }
+  .result .undo { display:block; width:100%; min-height:48px; margin-top:12px; padding:0 12px; border-radius:12px; border:2px solid currentColor; background:transparent; color:inherit; font-size:16px; font-weight:700; }
+  ul.hist .undo.armed, .result .undo.armed { background:var(--dup); border-color:var(--dup); color:#fff; }
   ul.hist .t { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
   ul.hist li.empty { color:var(--muted); justify-content:center; }
   .note { font-size:14px; color:var(--muted); margin:12px 2px; line-height:1.5; }
@@ -177,6 +184,7 @@
     <div class="det" id="rDet">Scan the product label to begin.</div>
     <div class="msg" id="rMsg"></div>
     <a class="go" id="rLink" href="labels.html" hidden></a>
+    <button type="button" class="undo" id="rUndo" hidden>Undo this scan</button>
   </div>
 
   <div class="camrow">
@@ -227,7 +235,8 @@
     mode: (MODES[S.get(K.mode)] && S.get(K.mode) !== 'DAMAGE' && S.get(K.mode) !== 'OPEN') ? S.get(K.mode) : 'IN',      // the page never opens in Damage or Open bundle by itself
     loc: S.get(K.loc), cond: 'Good', reason: 'Sale', from: 'customer', take: 'all',
     hist: S.readJSON(K.hist, []), queue: S.readJSON(K.queue, []),
-    sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0
+    sending: false, camOn: false, torch: false, lastCode: '', lastAt: 0, lastBad: 0,
+    armed: '', armedAt: 0, armTimer: 0, undoing: '', cardUndo: ''          // Undo: which scan waits for its second tap, which is being undone, which the card offers
   };
 
   // ---------- UI helpers
@@ -289,6 +298,7 @@
     $('result').className = 'result' + (kind ? ' ' + kind : '');
     $('rSt').textContent = st; $('rSku').textContent = sku || ''; $('rDet').textContent = det || ''; $('rMsg').textContent = msg || '';
     $('rLink').hidden = true; $('rMsg').className = 'msg';
+    $('rUndo').hidden = true; state.cardUndo = '';
     wash(kind === 'ok' || kind === 'dup' || kind === 'warn' ? kind : /\.\.\.$/.test(st) ? 'busy' : st === 'WAITING' ? 'warn' : '', st.replace(/\.+$/, ''), sku);
   }
   // the camera picture takes the colour of the answer. The words are the ones on the card below, which a screen reader already reads out.
@@ -316,7 +326,15 @@
       var m = document.createElement('div'); m.className = 'm'; m.textContent = modeWord(h.mode) + (h.reason && h.reason !== 'Sale' ? ' (' + h.reason + ')' : '') + (h.from === 'hall' ? ' (from dispatch hall)' : '') + (h.take ? ' (took ' + h.take + ')' : '') + ' - ' + (h.text || 'waiting to save');
       mid.appendChild(c); mid.appendChild(m);
       var t = document.createElement('span'); t.className = 't'; t.textContent = h.t || '';
-      li.appendChild(dot); li.appendChild(mid); li.appendChild(t); ul.appendChild(li);
+      li.appendChild(dot); li.appendChild(mid); li.appendChild(t);
+      if (h.undone) li.className = 'undone';
+      if (canUndo(h)) {
+        var u = document.createElement('button'); u.type = 'button'; u.className = 'undo' + (armed(h.id) ? ' armed' : ''); u.dataset.id = h.id;
+        u.textContent = armed(h.id) ? 'Tap again' : 'Undo';
+        u.setAttribute('aria-label', (armed(h.id) ? 'Tap again to undo the ' : 'Undo the ') + modeWord(h.mode) + ' scan of ' + h.packet);
+        li.appendChild(u);
+      }
+      ul.appendChild(li);
     });
   }
   function saveHist() { state.hist = state.hist.slice(0, 60); S.set(K.hist, JSON.stringify(state.hist)); renderHist(); }
@@ -324,6 +342,67 @@
   function mark(id, kind, text, sku) {
     for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) { state.hist[i].kind = kind; state.hist[i].text = text; if (sku) state.hist[i].sku = sku; break; }
     saveHist();
+  }
+
+  // ---------- undo
+  // A scan can be undone from the phone that made it, while it is still the last thing done with that packet, for the minutes the sheet
+  // allows (Settings tab). The sheet decides; the phone only offers the button for that long. Nothing is erased in the sheet.
+  function histOf(id) { for (var i = 0; i < state.hist.length; i++) if (state.hist[i].id === id) return state.hist[i]; return null; }
+  function waiting(id) { for (var i = 0; i < state.queue.length; i++) if (state.queue[i].id === id) return i; return -1; }
+  function canUndo(h) { return !!h && !h.undone && h.mode !== 'CHECK' && (waiting(h.id) >= 0 || (h.until > Date.now())); }
+  function armed(id) { return state.armed === id && Date.now() - state.armedAt < 5000; }
+  function showUndo(id) {
+    var b = $('rUndo'), h = histOf(id);
+    if (!canUndo(h)) { b.hidden = true; state.cardUndo = ''; return; }
+    state.cardUndo = id; b.hidden = false; b.className = 'undo' + (armed(id) ? ' armed' : ''); b.textContent = armed(id) ? 'Tap again to undo' : 'Undo this scan';
+  }
+  function tapUndo(id) {
+    if (!id || state.undoing) return;
+    if (!armed(id)) {                      // first tap: ask for a second one
+      state.armed = id; state.armedAt = Date.now(); renderHist(); if (state.cardUndo === id) showUndo(id);
+      clearTimeout(state.armTimer);
+      state.armTimer = setTimeout(function () { renderHist(); if (state.cardUndo) showUndo(state.cardUndo); }, 5100);
+      return;
+    }
+    state.armed = ''; undoScan(id);
+  }
+  function undoScan(id) {
+    var h = histOf(id); if (!canUndo(h)) { renderHist(); return; }
+    var name = h.sku || (h.bundle ? 'Bundle ' : 'Packet ') + h.packet, q = waiting(id);
+    if (q >= 0) {
+      // it has not reached the sheet yet (no internet): take it off the waiting list, nothing to undo there
+      if (q === 0 && state.sending) { showResult('warn', 'WAIT A MOMENT', name, '', 'This scan is being saved right now. Tap Undo again in a moment.'); beep(600, 180); return; }
+      state.queue.splice(q, 1); saveQueue();
+      h.undone = true; h.kind = 'undone'; h.text = 'REMOVED before it was saved'; h.until = 0; saveHist();
+      showResult('ok', 'REMOVED', name, '', 'This scan had not reached the sheet yet. It was taken off this phone and nothing was saved.'); beep(1200, 90); buzz(60);
+      $('net').textContent = state.queue.length ? 'No internet, ' + state.queue.length + ' waiting' : $('net').textContent;
+      return;
+    }
+    state.undoing = id; renderHist();
+    showResult('', 'Undoing...', name, '', '');
+    S.post({ action: 'undo', id: id, packet: h.packet, by: S.get(LS.name) })
+      .then(function (r) {
+        state.undoing = '';
+        if (!r || !r.ok) {
+          if (r && r.error === 'BAD_TEAM_CODE') { S.askTeamCode($('banner')); $('net').textContent = 'Team code needed'; }
+          showResult('warn', 'NOT UNDONE', name, '', (r && r.message) || 'The sheet did not answer properly. Nothing was changed. Try Undo again.');
+          beep(220, 350); buzz([120, 80, 120]); renderHist(); return;
+        }
+        var done = r.saved || r.status === 'ALREADY UNDONE';
+        h.until = 0;                                   // one answer from the sheet settles it: undone, or not possible any more
+        if (done) { h.undone = true; h.kind = 'undone'; h.text = 'UNDONE'; } else h.text = (h.text || '') + ' - undo refused: ' + r.status;
+        saveHist();
+        showResult(r.saved ? 'ok' : (r.kind || 'warn'), r.status, r.sku ? designLine(S.labelCode(r.sku).design, S.labelCode(r.sku).single, r.colour) : name, r.sku ? answerText(r) : '', r.message || '');
+        if (r.saved && r.print === 'bundle' && r.bundle) showLink('labels.html#bundle=' + encodeURIComponent(r.bundle), 'Print the bundle label');
+        if (typeof r.todayIn === 'number') { $('tin').textContent = r.todayIn; $('tout').textContent = r.todayOut; }
+        if (r.saved) { beep(900, 90); setTimeout(function () { beep(1200, 120); }, 140); buzz(60); }
+        else { beep(600, 180); setTimeout(function () { beep(600, 180); }, 260); buzz([80, 60, 80]); }
+        $('net').textContent = 'Linked to sheet';
+      })
+      .catch(function () {
+        state.undoing = ''; renderHist();
+        showResult('warn', 'NOT UNDONE', name, '', 'No internet. Nothing was changed. Tap Undo again when the connection is back.'); beep(220, 350);
+      });
   }
 
   // ---------- sound and vibration
@@ -417,6 +496,9 @@
           else if (r.bundle && r.print === 'bundle') showLink('labels.html#bundle=' + encodeURIComponent(r.bundle), 'Print the fresh bundle label');
           else if (r.bundle && r.batch && r.packetStatus === 'OPENED') showLink('labels.html#batch=' + encodeURIComponent(r.batch), 'Print the ' + r.qty + ' packet labels');
           if (typeof r.todayIn === 'number') { $('tin').textContent = r.todayIn; $('tout').textContent = r.todayOut; }
+          if (r.saved && item.mode !== 'CHECK' && r.undoMin > 0) {
+            var hh = histOf(item.id); if (hh) { hh.until = Date.now() + r.undoMin * 60000; saveHist(); showUndo(item.id); }
+          }
           if (kind === 'ok' && r.hallBefore > 0) {
             // saved, but the dispatch hall already held this design: make the warehouse person look
             $('rMsg').className = 'msg alert'; beep(1200, 90); setTimeout(function () { beep(500, 260); }, 180); buzz([60, 80, 160]);
@@ -434,6 +516,7 @@
         mark(item.id, '', 'waiting for internet');
         var d = S.decode(item.code);
         showResult('', 'WAITING', d ? designLine(d.design, d.single, d.colour) : (item.bundle ? 'Bundle ' : 'Packet ') + item.packet, d ? labelText(d) : '', 'No internet. The scan is kept on this phone and will be saved when the connection is back.');
+        showUndo(item.id);
         setTimeout(pump, 5000);
       });
   }
@@ -603,6 +686,9 @@
     track.applyConstraints({ advanced: [{ torch: state.torch }] }).catch(function () {});
     this.textContent = state.torch ? 'Light off' : 'Light on';
   });
+  $('rUndo').addEventListener('click', function () { tapUndo(state.cardUndo); });
+  $('hist').addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('button.undo') : null; if (b) tapUndo(b.dataset.id); });
+  setInterval(function () { renderHist(); if (state.cardUndo) showUndo(state.cardUndo); }, 20000);      // an Undo button leaves when its minutes are over
   $('manual').addEventListener('submit', function (e) {
     e.preventDefault();
     var inp = $('manualInput'), v = inp.value.trim();
