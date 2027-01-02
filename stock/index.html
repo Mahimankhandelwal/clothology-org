@@ -57,6 +57,20 @@
   .cam .start p { margin:0; font-size:14px; line-height:1.4; color:#d5dbe3; }
   .cam.off .start { gap:6px; padding:10px 14px; }
   .cam.flash .band { border-color:#39d353; }
+  /* the answer to a scan fills the whole camera picture, so it is seen at arm's length: blue = read and being saved, green = saved,
+     red = already done, amber = look at the message. A sign and a word say the same as the colour. */
+  .cam .wash { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:0 14px; text-align:center;
+               color:#fff; opacity:0; pointer-events:none; transition:opacity .22s ease-out; }
+  .cam .wash.on { opacity:1; transition:none; }                       /* comes at once, leaves gently */
+  .cam .wash.busy { background:rgba(24,95,210,.80); }
+  .cam .wash.ok { background:rgba(22,138,62,.88); }
+  .cam .wash.dup { background:rgba(196,38,30,.90); }
+  .cam .wash.warn { background:rgba(245,176,0,.93); color:#1b1f24; }
+  .cam .wash svg { width:84px; height:84px; fill:none; stroke:currentColor; stroke-width:5; stroke-linecap:round; stroke-linejoin:round; }
+  .cam .wash .w { font-size:24px; font-weight:800; line-height:1.15; }
+  .cam .wash .s { font-size:16px; font-weight:700; line-height:1.25; }
+  .cam.off .wash { display:none; }
+  @media (max-height:740px) { .cam .wash svg { width:64px; height:64px; } .cam .wash .w { font-size:21px; } }
   .camrow { display:flex; gap:8px; margin:0 0 12px; }
   .camrow button, .camrow label { flex:1; display:flex; align-items:center; justify-content:center; text-align:center; min-height:var(--tap); padding:8px 6px; border-radius:10px; border:1px solid var(--line); background:#fff; font-size:15px; font-weight:600; color:var(--ink); }
   .camrow label:focus-within { outline:3px solid var(--ring); outline-offset:2px; }
@@ -150,6 +164,7 @@
     <video id="video" playsinline muted autoplay></video>
     <div class="band"></div>
     <div class="hint" id="hint">Keep the square code inside the box</div>
+    <div class="wash" id="wash" aria-hidden="true"><svg viewBox="0 0 48 48" focusable="false"><path id="washSign" d=""/></svg><div class="w" id="washWord"></div><div class="s" id="washSku"></div></div>
     <div class="start" id="startPane">
       <button type="button" id="startBtn">Start camera</button>
       <p id="startMsg">Tap once and allow the camera.</p>
@@ -274,6 +289,17 @@
     $('result').className = 'result' + (kind ? ' ' + kind : '');
     $('rSt').textContent = st; $('rSku').textContent = sku || ''; $('rDet').textContent = det || ''; $('rMsg').textContent = msg || '';
     $('rLink').hidden = true; $('rMsg').className = 'msg';
+    wash(kind === 'ok' || kind === 'dup' || kind === 'warn' ? kind : /\.\.\.$/.test(st) ? 'busy' : st === 'WAITING' ? 'warn' : '', st.replace(/\.+$/, ''), sku);
+  }
+  // the camera picture takes the colour of the answer. The words are the ones on the card below, which a screen reader already reads out.
+  var washTimer = 0, SIGN = { ok: 'M11 25l9 9 17-20', dup: 'M14 14l20 20M34 14L14 34', warn: 'M24 9v19M24 37v.5', busy: 'M11 24h.5M24 24h.5M37 24h.5' };
+  function wash(kind, word, sku) {
+    var w = $('wash'); clearTimeout(washTimer);
+    if (!kind) { w.classList.remove('on'); return; }
+    $('washSign').setAttribute('d', SIGN[kind]); $('washWord').textContent = word || ''; $('washSku').textContent = sku || '';
+    w.className = 'wash on ' + kind;
+    // saved: gone in a moment, ready for the next packet. Anything else stays long enough to be read. Blue waits for the sheet's answer.
+    washTimer = setTimeout(function () { w.classList.remove('on'); }, kind === 'ok' ? 1200 : kind === 'busy' ? 8000 : 2600);
   }
   function showLink(href, text) { var a = $('rLink'); a.href = href; a.textContent = text; a.hidden = false; }
   function banner(msg) { var b = $('banner'); b.textContent = msg || ''; b.className = 'banner' + (msg ? ' show' : ''); }
