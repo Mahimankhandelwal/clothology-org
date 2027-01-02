@@ -75,6 +75,8 @@
   .fetchinfo { font-size:13px; color:var(--muted); margin:6px 2px 0; line-height:1.4; white-space:pre-line; word-break:break-word; }
   .fetchinfo.good { color:var(--ok); font-weight:600; }
   .fetchinfo.bad { color:var(--dup); font-weight:600; }
+  .autofetch { display:flex; align-items:center; gap:10px; min-height:44px; margin:10px 2px 0; font-size:14px; font-weight:600; color:var(--ink); cursor:pointer; }
+  .autofetch input { flex:none; width:24px; height:24px; margin:0; accent-color:var(--ink); }
   .re { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:12px; overflow:hidden; }
   .re .rehead { display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px; padding:12px; border:0; background:#fff; font-size:15px; font-weight:700; color:var(--ink); text-align:left; }
   .re .rehead .n { font-weight:700; color:var(--dup); white-space:nowrap; }
@@ -226,6 +228,8 @@
   <div class="fetchbox">
     <button type="button" class="fetch" id="fetchBtn">Fetch new labels from Drive</button>
     <div class="fetchinfo" id="fetchInfo" aria-live="polite"></div>
+    <label class="autofetch" for="autoFetch"><input type="checkbox" id="autoFetch"><span>Fetch by itself every 10 minutes while this page is open</span></label>
+    <div class="fetchinfo" id="autoInfo"></div>
   </div>
   <button type="button" class="older" id="olderBtn">Remove an old scan by its number</button>
   <p class="note">Scan the long barcode with the tracking number on the shipping label. If the camera will not read it, use Scan from photo, or type the number and press Save.</p>
@@ -271,7 +275,7 @@
 
   // The Google Sheet connector address. Filled in when the page is set up.
   var BAKED_API = 'https://script.google.com/macros/s/AKfycby5kLDLSS5i9dPV2VXo6yYpZYUA-GBDNvrdwjtTuIe5RPVW0gnAM7jizxUqwx4RBx2WEg/exec';
-  var LS = { api: 'scan.api', key: 'scan.key', name: 'scan.name', mode: 'scan.mode', hist: 'scan.hist', queue: 'scan.queue' };
+  var LS = { api: 'scan.api', key: 'scan.key', name: 'scan.name', mode: 'scan.mode', hist: 'scan.hist', queue: 'scan.queue', auto: 'scan.autofetch' };
 
   function $(id) { return document.getElementById(id); }
   function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -831,20 +835,50 @@
   }
   function b64ToBuffer(b64) { var bin = atob(b64), n = bin.length, u = new Uint8Array(n); for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
   function fetchInfo(t, cls) { var e = $('fetchInfo'); e.textContent = t; e.className = 'fetchinfo' + (cls ? ' ' + cls : ''); }
-  function fetchLabels() {
+  // Automatic fetch: while this page is open, it looks in the Drive folder every 10 minutes and loads what is new.
+  // It is the same fetch as the button. A check that finds nothing new says nothing above; only the small line under the switch changes.
+  var AUTO_EVERY = 10 * 60 * 1000;
+  var autoF = { on: get(LS.auto) !== '0', last: 0, bad: {}, note: '' };
+  function locOk() { try { return !window.TeamLoc || window.TeamLoc.isOpen(); } catch (e) { return true; } }
+  function hhmm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function drawAuto(note) {
+    if (note !== undefined) autoF.note = note;
+    $('autoFetch').checked = autoF.on;
+    var t;
+    if (!autoF.on) t = 'Off on this phone or computer. New labels load only when the button is tapped.';
+    else if (!autoF.last) t = 'On. The first check comes in a moment.';
+    else t = 'On. ' + autoF.note + ' Next check about ' + hhmm(autoF.last + AUTO_EVERY) + '.';
+    $('autoInfo').textContent = t;
+  }
+  function autoTick() {
+    if (!autoF.on || !unlocked || fetching || !locOk() || /[?&]selftest=1/.test(location.search)) return;
+    if (Date.now() - autoF.last < AUTO_EVERY) return;
+    fetchLabels(true);
+  }
+  function fetchLabels(auto) {
+    auto = auto === true;   // the button passes its click event, which is not "true"
     if (fetching || !unlocked) return;
-    fetching = true; $('fetchBtn').disabled = true; fetchInfo('Looking in the Drive folder...');
+    fetching = true; $('fetchBtn').disabled = true;
+    autoF.last = Date.now();
+    if (auto) drawAuto('Checking the Drive folder now.'); else { autoF.bad = {}; fetchInfo('Looking in the Drive folder...'); }
+    var quiet = auto;   // stays true while an automatic check has found nothing to load
     var det, done = { files: 0, parcels: 0, pieces: 0, dups: 0 }, failed = [], notLabel = [], notPdf = 0, found = 0;
     function must(r) {
       if (r && r.ok) return r;
       if (refused(r)) throw new Error('LOCKED');
       return null;
     }
-    labelTools().then(function (d) { det = d; return post({ action: 'labelFiles', key: get(LS.key) }, 90000); })
+    post({ action: 'labelFiles', key: get(LS.key) }, 90000)
       .then(function (r) {
         if (!must(r)) throw new Error((r && r.message) || 'The sheet did not answer. Try again.');
         notPdf = r.notPdf || 0;
-        var files = r.files || [], i = 0; found = files.length;
+        var files = r.files || [], i = 0;
+        // a file that could not be read is not tried again by itself every 10 minutes; a tap on the button tries it again
+        if (auto) files = files.filter(function (f) { return !autoF.bad[f.id]; });
+        found = files.length;
+        if (!found) return null;
+        quiet = false;
+        return labelTools().then(function (d) { det = d; return next(); });
         function next() {
           if (i >= files.length) return null;
           var f = files[i++], tag = 'file ' + i + ' of ' + files.length + ': ' + f.name;
@@ -857,24 +891,24 @@
                 if (!res.problems.length && !res.parcels.length && res.skipped && res.skipped.length) {
                   // not a label file at all (for example a courier handover report): note it in the sheet so it is not fetched again
                   var why = String(res.skipped[0]).replace(/^page \d+: /, '');
-                  return post({ action: 'addLabels', id: f.id, by: get(LS.name), key: get(LS.key), parcels: [], note: why }, 60000).then(function (nr) {
+                  return post({ action: 'addLabels', id: f.id, by: (get(LS.name) || 'phone') + (auto ? ' (auto)' : ''), key: get(LS.key), parcels: [], note: why }, 60000).then(function (nr) {
                     if (!must(nr)) { failed.push(f.name + ' (' + ((nr && nr.message) || 'not saved') + ')'); return; }
                     notLabel.push(f.name + ' (' + why + ')');
                   });
                 }
-                if (res.problems.length || !res.parcels.length) { failed.push(f.name + ' (' + (res.problems[0] || 'no labels found in it') + ')'); return null; }
+                if (res.problems.length || !res.parcels.length) { autoF.bad[f.id] = true; failed.push(f.name + ' (' + (res.problems[0] || 'no labels found in it') + ')'); return null; }
                 fetchInfo('Saving ' + tag + '\n' + res.parcels.length + ' parcels');
                 var parcels = res.parcels.map(function (p) { return { seller: p.seller, marketplace: p.marketplace, courier: p.courier, awb: p.awb, order: p.order, alt: p.alt || '', items: p.items, pages: p.pages || [p.page] }; });
-                return post({ action: 'addLabels', id: f.id, by: get(LS.name), key: get(LS.key), parcels: parcels }, 120000).then(function (ar) {
-                  if (!must(ar)) { failed.push(f.name + ' (' + ((ar && ar.message) || 'not saved') + ')'); return; }
+                return post({ action: 'addLabels', id: f.id, by: (get(LS.name) || 'phone') + (auto ? ' (auto)' : ''), key: get(LS.key), parcels: parcels }, 120000).then(function (ar) {
+                  if (!must(ar)) { if (ar && ar.error === 'BAD_PARCELS') autoF.bad[f.id] = true; failed.push(f.name + ' (' + ((ar && ar.message) || 'not saved') + ')'); return; }
                   done.files++; done.parcels += ar.added || 0; done.pieces += ar.pieces || 0; done.dups += ar.duplicates || 0;
                 });
               });
           }).then(next);
         }
-        return next();
       })
       .then(function () {
+        if (quiet) { drawAuto('Last checked ' + hhmm(autoF.last) + ', nothing new.'); return; }
         var msg;
         if (!found) msg = 'No new label files in the Drive folder.';
         else msg = 'Loaded ' + done.parcels + ' parcels (' + done.pieces + ' pieces) from ' + done.files + (done.files === 1 ? ' file.' : ' files.');
@@ -882,11 +916,14 @@
         if (notLabel.length) msg += '\nNot a label, nothing to load: ' + notLabel.join('; ');
         if (failed.length) msg += '\nNOT loaded, tell the owner: ' + failed.join('; ');
         if (notPdf) msg += '\n' + notPdf + (notPdf === 1 ? ' file in the folder is not a PDF and was not read.' : ' files in the folder are not PDFs and were not read.');
-        fetchInfo(msg + '\n' + timeNow(), failed.length ? 'bad' : 'good');
+        fetchInfo(msg + '\n' + timeNow() + (auto ? ' (automatic)' : ''), failed.length ? 'bad' : 'good');
+        drawAuto('Last checked ' + hhmm(autoF.last) + (done.parcels ? ', new labels loaded.' : (failed.length ? ', one file could not be loaded (see above).' : ', nothing new.')));
         if (done.parcels) { beep(1200, 90); loadRe(); lkLoad(true); }
       })
       .catch(function (e) {
         if (e && e.message === 'LOCKED') { fetchInfo(''); return; }
+        if (quiet) { drawAuto('The check at ' + hhmm(autoF.last) + ' got no answer.'); return; }
+        drawAuto('The check at ' + hhmm(autoF.last) + ' did not finish.');
         var m = (e && e.message) || '';
         var net = !m || /abort|fetch|network|load failed/i.test(m);
         fetchInfo((net ? 'No internet or the sheet did not answer. ' : m + ' ') + (done.files ? 'Loaded so far: ' + done.parcels + ' parcels from ' + done.files + ' files. ' : '') + 'Tap the button again to continue.', 'bad');
@@ -1203,6 +1240,14 @@
   $('reFirm').addEventListener('change', function () { re.firm = this.value; renderRe(); });
   $('reClear').addEventListener('click', function () { re.q = ''; re.firm = ''; $('reSearch').value = ''; clearTimeout(reTimer); renderRe(); });
   $('fetchBtn').addEventListener('click', fetchLabels);
+  $('autoFetch').addEventListener('change', function () {
+    autoF.on = this.checked; set(LS.auto, autoF.on ? '1' : '0');
+    if (autoF.on) autoF.last = 0;   // switched on: check now, not in 10 minutes
+    drawAuto(); autoTick();
+  });
+  drawAuto();
+  setInterval(autoTick, 30000);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') autoTick(); });
   $('dlPri').addEventListener('click', function () { downloadLabels(reSorted().filter(function (x) { return x.priority; }), dlName('priority')); });
   $('dlAll').addEventListener('click', function () { downloadLabels(reSorted(), dlName('reattempt')); });
   $('rmNo').addEventListener('click', closeRm);
