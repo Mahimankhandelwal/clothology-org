@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="/loc.js"></script>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f3864">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="data:,">
@@ -123,18 +123,22 @@
   dialog .row.one { margin-top:8px; }
   dialog .small { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.4; word-break:break-all; }
 </style>
+<link rel="stylesheet" href="/ui.css">
 </head>
 <body class="packing">
 <div class="lock" id="lock">
   <form class="lockbox" id="lockForm" autocomplete="off">
-    <h2>CLOTHOLOGY team page</h2>
+    <img class="logo" src="/stock/logo.png" alt="CLOTHOLOGY" width="837" height="149">
+    <h2>Dispatch team page</h2>
     <p id="lockMsg">This page is for our dispatch and return team. Enter the team password to open it.</p>
-    <input id="lockInput" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Team password" aria-label="Team password">
+    <label for="lockInput">Team password</label>
+    <input id="lockInput" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     <button type="submit" id="lockBtn">Unlock</button>
     <div class="err" id="lockErr" aria-live="polite"></div>
   </form>
 </div>
 <header id="top" hidden>
+  <a class="home" href="/" aria-label="Team home page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></a>
   <h1 id="title">Packing scan</h1>
   <button class="who" id="whoBtn" type="button">Set name</button>
 </header>
@@ -177,11 +181,12 @@
     <button type="button" class="undo" id="rUndo">Wrong scan? Remove it</button>
   </div>
 
-  <div class="fetchbox">
-    <button type="button" class="fetch" id="fetchBtn">Fetch new labels from Drive</button>
-    <div class="fetchinfo" id="fetchInfo" aria-live="polite"></div>
-  </div>
-
+  <label class="lbl" for="manualInput">Type the number, or scan with a handheld scanner</label>
+  <form class="manual" id="manual" autocomplete="off">
+    <input id="manualInput" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Tracking number" aria-label="Type the tracking number, or scan it with a handheld scanner">
+    <button type="submit">Save</button>
+  </form>
+  <div class="bar"><span>Scanned today in this mode: <b id="count">-</b></span><span id="net">Checking link...</span></div>
   <div class="re" id="reBox">
     <button type="button" class="rehead" id="reToggle" aria-expanded="false"><span>Reattempt list (label downloaded, not packed)</span><span class="n" id="reCount">-</span></button>
     <div id="rePanel" hidden>
@@ -195,13 +200,13 @@
     </div>
   </div>
 
-  <form class="manual" id="manual" autocomplete="off">
-    <input id="manualInput" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Type the number or use a handheld scanner" aria-label="Type the tracking number, or scan it with a handheld scanner">
-    <button type="submit">Save</button>
-  </form>
-
-  <div class="bar"><span>Scanned today in this mode: <b id="count">-</b></span><span id="net">Checking link...</span></div>
   <ul class="hist" id="hist"><li class="empty">No scans on this phone yet.</li></ul>
+
+  <div class="sec">Other jobs</div>
+  <div class="fetchbox">
+    <button type="button" class="fetch" id="fetchBtn">Fetch new labels from Drive</button>
+    <div class="fetchinfo" id="fetchInfo" aria-live="polite"></div>
+  </div>
   <button type="button" class="older" id="olderBtn">Remove an old scan by its number</button>
   <p class="note">Scan the long barcode with the tracking number on the shipping label. If the camera will not read it, use Scan from photo, or type the number and press Save.</p>
 </main>
