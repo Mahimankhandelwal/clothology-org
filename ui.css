@@ -1,0 +1,167 @@
+/* clothology.org team pages: one shared look for Dispatch, Warehouse and Labels.
+   Loaded after each page's own <style>, so it only restyles. It holds no logic and no data.
+   Everything is inside "screen" so the printed product labels are never touched.
+   To drop this look, remove the <link rel="stylesheet" href="/ui.css"> line from a page. */
+@media screen {
+
+  /* ---------- colours: CLOTHOLOGY charcoal and cream for the page, plain status colours for the work */
+  :root {
+    --ink:#231F20; --muted:#5f5658; --line:#e3d8d1; --ctl:#8f8285; --bg:#FBF6F2; --card:#ffffff;
+    --blush:#F4D3C5; --blush2:#F6DFD7;
+    --ok:#14602d; --okbg:#d9f2e0; --dup:#9a1f18; --dupbg:#fbdcd9; --bad:#9a1f18; --badbg:#fbdcd9;
+    --warn:#704800; --warnbg:#ffedb8; --wait:#4a4244; --waitbg:#ece4df;
+    --ret:#a84a14;
+    --ring:#231F20;
+  }
+  [hidden] { display:none !important; }
+  html, body { background:var(--bg); color:var(--ink); }
+  body { -webkit-text-size-adjust:100%; }
+
+  /* ---------- every control: easy to hit, no double-tap zoom, clear keyboard focus */
+  button, label[for], select, a, summary, input[type=checkbox] { touch-action:manipulation; }
+  button, label[for="photo"], summary { cursor:pointer; }
+  button:disabled { cursor:default; }
+  :focus-visible { outline:3px solid var(--ring); outline-offset:2px; }
+  header :focus-visible, .cam :focus-visible { outline-color:#fff; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, .camrow label, header a { transition:background-color .15s ease, border-color .15s ease, opacity .15s ease; }
+  }
+  @media (hover:hover) {
+    .modes button:hover, .opts button:hover, .cond button:hover, .seg button:hover,
+    .camrow button:hover, .camrow label:hover, .fetch:hover, .re .rehead:hover { background:var(--blush2); }
+    .modes button[aria-pressed="true"]:hover { filter:brightness(1.08); background-image:none; }
+  }
+
+  /* ---------- top bar: home button, page name, who is scanning */
+  header { min-height:56px; gap:8px; }
+  header h1 { flex:1; min-width:0; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header .home { flex:none; display:flex; align-items:center; justify-content:center; width:44px; height:44px; margin:-4px 0 -4px -6px;
+                 border-radius:12px; background:rgba(255,255,255,.16); padding:0; }
+  header .home svg { width:22px; height:22px; stroke:#fff; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  header .who, header .right a, header .right button { min-height:44px; padding:0 14px; font-size:14px; font-weight:600; opacity:1;
+                 display:inline-flex; align-items:center; max-width:42vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header .right { flex:none; }
+  header .right a, header .right button { padding:0 12px; max-width:30vw; }
+  header .who::before, header .right button::before { content:""; flex:none; width:16px; height:16px; margin-right:6px; background:currentColor;
+                 -webkit-mask:var(--i-user) center/contain no-repeat; mask:var(--i-user) center/contain no-repeat; }
+
+  /* ---------- icons used for status, so nothing is told by colour alone */
+  :root {
+    --i-ok:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 100 20 10 10 0 000-20zm-1.2 14.6L6.2 12l1.7-1.7 2.9 2.9 5.3-5.3 1.7 1.7-7 7z'/%3E%3C/svg%3E");
+    --i-no:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 100 20 10 10 0 000-20zm4.6 12.9l-1.7 1.7-2.9-2.9-2.9 2.9-1.7-1.7 2.9-2.9-2.9-2.9 1.7-1.7 2.9 2.9 2.9-2.9 1.7 1.7-2.9 2.9 2.9 2.9z'/%3E%3C/svg%3E");
+    --i-warn:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5L1 21.5h22L12 2.5zm1.2 15.6h-2.4v-2.4h2.4v2.4zm0-4.2h-2.4V8.6h2.4v5.3z'/%3E%3C/svg%3E");
+    --i-wait:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 100 20 10 10 0 000-20zm4.3 13.8l-5.5-3V6.5h2.2v5l4.4 2.4-1.1 1.9z'/%3E%3C/svg%3E");
+    --i-user:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 100-9 4.5 4.5 0 000 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z'/%3E%3C/svg%3E");
+  }
+
+  /* ---------- scan type buttons */
+  .modes { gap:8px; margin-bottom:12px; }
+  .modes button { min-height:52px; padding:8px 4px; border-color:var(--ctl); border-width:1.5px; color:var(--ink); line-height:1.15; }
+  .modes button[aria-pressed="true"] { border-width:1.5px; box-shadow:0 2px 0 rgba(35,31,32,.18); }
+  .opts, .cond { gap:8px; }
+  .opts span { color:var(--muted); font-weight:600; }
+  .opts button, .cond button, .seg button { min-height:46px; border-color:var(--ctl); border-width:1.5px; color:var(--ink); }
+  .opts button[aria-pressed="true"], .cond button[aria-pressed="true"], .seg button[aria-pressed="true"] { border-width:2px; font-weight:800; }
+  .modehelp { font-size:15px; }
+
+  /* ---------- camera */
+  .cam { border-radius:16px; }
+  .cam .start button { min-height:56px; }
+  .cam .hint { font-size:14px; font-weight:600; }
+  .camrow { margin:10px 0 12px; }
+  .camrow button, .camrow label { min-height:46px; display:flex; align-items:center; justify-content:center; border-color:var(--ctl); font-size:15px; }
+
+  /* ---------- the answer after each scan: the biggest thing on the page */
+  .result { border-radius:16px; padding:16px; border:2px solid transparent; }
+  .result .st { font-size:28px; display:flex; align-items:center; gap:10px; }
+  .result.ok .st::before, .result.dup .st::before, .result.warn .st::before { content:""; flex:none; width:34px; height:34px; background:currentColor;
+                        -webkit-mask:var(--i-ok) center/contain no-repeat; mask:var(--i-ok) center/contain no-repeat; }
+  .result.ok { border-color:var(--ok); }     .result.ok .st::before { -webkit-mask-image:var(--i-ok); mask-image:var(--i-ok); }
+  .result.dup { border-color:var(--dup); }   .result.dup .st::before { -webkit-mask-image:var(--i-no); mask-image:var(--i-no); }
+  .result.warn { border-color:var(--warn); } .result.warn .st::before { -webkit-mask-image:var(--i-warn); mask-image:var(--i-warn); }
+  .result .code { font-size:17px; font-weight:700; color:var(--ink); }
+  .result .det { font-size:16px; color:var(--ink); }
+  .result .undo { min-height:44px; padding:0 14px; border-color:var(--dup); }
+
+  /* ---------- typing box and handheld scanner */
+  .lbl { display:block; font-size:14px; font-weight:600; color:var(--muted); margin:0 2px 6px; }
+  .manual input { min-height:50px; border-color:var(--ctl); }
+  .manual button { min-height:50px; min-width:88px; }
+  input::placeholder { color:#7b7174; opacity:1; }
+
+  /* ---------- today's count */
+  .bar { font-size:15px; margin:4px 2px 10px; }
+  .bar b { font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; margin-left:2px; }
+  #net { font-size:13px; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--waitbg); color:var(--wait); white-space:nowrap; }
+
+  /* ---------- lists */
+  ul.hist, .re { border-color:var(--line); border-radius:14px; }
+  ul.hist li { font-size:15px; padding:12px; align-items:center; }
+  ul.hist .dot { width:20px; height:20px; border-radius:0; margin-top:0;
+                 -webkit-mask:var(--i-wait) center/contain no-repeat; mask:var(--i-wait) center/contain no-repeat; }
+  ul.hist .dot.ok { -webkit-mask-image:var(--i-ok); mask-image:var(--i-ok); }
+  ul.hist .dot.dup { -webkit-mask-image:var(--i-no); mask-image:var(--i-no); }
+  ul.hist .dot.warn { -webkit-mask-image:var(--i-warn); mask-image:var(--i-warn); background:var(--warn); }
+  ul.hist .m, .re .m { font-size:14px; }
+  ul.hist .t { font-size:13px; }
+  ul.hist .rm, .re .lab, .re .rebar button { min-height:44px; padding:0 12px; font-size:14px; }
+  .re .rehead { min-height:56px; font-size:16px; }
+  .re .rehead > span:first-child { flex:1; min-width:0; }
+  .re .rehead .n { flex:none; font-size:15px; min-width:34px; text-align:center; padding:5px 10px; border-radius:999px; background:var(--dupbg); color:var(--dup); }
+  .re .redl button { min-height:46px; font-size:14px; }
+  .re li { font-size:15px; }
+  .re .tag { font-size:13px; }
+
+  /* ---------- jobs done a few times a day, kept quiet and at the bottom */
+  .sec { font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:22px 2px 8px; }
+  .fetch { min-height:48px; border-color:var(--ctl); color:var(--ink); background:#fff; }
+  .older { min-height:48px; margin-top:10px; border-color:var(--ctl); font-size:15px; }
+  .note { font-size:14px; line-height:1.5; }
+  .note a { color:var(--ink); font-weight:600; }
+  .note > a:only-child { display:flex; align-items:center; justify-content:center; min-height:48px; border:1.5px solid var(--ctl); border-radius:12px; background:#fff; font-size:15px; text-decoration:none; }
+  .banner { font-size:15px; }
+
+  /* ---------- small windows */
+  dialog { border-radius:18px; padding:20px; }
+  dialog label { font-size:14px; font-weight:600; }
+  dialog input { min-height:50px; border-color:var(--ctl); }
+  dialog .row button { min-height:48px; border-color:var(--ctl); }
+  dialog .row button.primary { background:var(--ink); border-color:var(--ink); }
+  dialog .small { font-size:14px; }
+
+  /* ---------- password screen */
+  .lock { background:var(--bg); align-items:flex-start; padding-top:max(8vh, calc(24px + env(safe-area-inset-top))); }
+  .lockbox { box-shadow:none; border:1px solid var(--line); padding:24px 20px; }
+  .lockbox .logo { display:block; width:min(210px,62%); height:auto; margin:0 auto 18px; mix-blend-mode:multiply; }
+  .lockbox h2 { font-size:20px; text-align:center; }
+  .lockbox p { text-align:center; font-size:15px; }
+  .lockbox label { display:block; font-size:14px; font-weight:600; color:var(--muted); margin:0 0 6px; }
+  .lockbox input { min-height:52px; border-color:var(--ctl); }
+  .lockbox button { min-height:52px; background:var(--ink); }
+  .lockbox .err { font-size:15px; font-weight:600; }
+
+  /* ---------- label page */
+  section { border-color:var(--line); border-radius:16px; }
+  h2 { font-size:17px; }
+  label.f { font-size:14px; font-weight:600; }
+  input[type=text], input[type=number], input[type=date], select, textarea { min-height:48px; border-color:var(--ctl); }
+  button.btn { min-height:48px; background:var(--ink); }
+  button.btn.light { background:#fff; border-color:var(--ctl); }
+  .check input { width:24px; height:24px; }
+  .check { font-size:15px; }
+  td button { min-height:44px; padding:0 8px; font-weight:600; }
+  details > summary { padding:13px 0; font-size:15px; color:var(--ink); }
+  .addrow { align-items:end; }
+  .info, .hint { font-size:14px; }
+
+  /* ---------- computer screens: the camera gives way to the handheld scanner box */
+  @media (min-width:900px) {
+    main:has(> .cam) { max-width:720px; }
+    .cam { aspect-ratio:16/7; }
+    header { padding-left:24px; padding-right:24px; }
+  }
+}
+
+@media screen {
+  .lockbox label:has(+ input[hidden]) { display:none; }
+}
