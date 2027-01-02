@@ -85,9 +85,10 @@
   .re .research { display:flex; gap:8px; }
   .re .research input { flex:1; min-width:0; min-height:46px; font-size:16px; padding:10px 12px; border-radius:10px; border:1px solid var(--ctl,var(--line)); background:#fff; color:var(--ink); -webkit-appearance:none; appearance:none; }
   .re .research button { flex:none; min-height:46px; font-size:14px; font-weight:600; padding:0 14px; border-radius:10px; border:1px solid var(--ctl,var(--line)); background:#fff; color:var(--ink); }
-  .re .refirms { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
-  .re .refirms button { flex:1 1 auto; min-height:44px; padding:8px 12px; border-radius:10px; border:1.5px solid var(--ctl,var(--line)); background:#fff; font-size:14px; font-weight:600; color:var(--ink); }
-  .re .refirms button[aria-pressed="true"] { border-color:var(--ink); border-width:2px; background:var(--blush2,#e8edf6); font-weight:800; }
+  .re .refirms { display:flex; align-items:center; gap:10px; margin-top:8px; }
+  .re .refirms label { flex:none; font-size:14px; font-weight:700; color:var(--ink); }
+  .re .refirms select { flex:1; min-width:0; min-height:46px; font-size:16px; font-weight:600; padding:8px 10px; border-radius:10px; border:1px solid var(--ctl,var(--line)); background:#fff; color:var(--ink); }
+  .re .refirms select.on { border-color:var(--ink); border-width:2px; background:var(--blush2,#e8edf6); }
   .re .reshown { font-size:13px; font-weight:600; color:var(--muted); margin-top:8px; }
   .re .reshown:empty { display:none; }
   .re ul { list-style:none; margin:0; padding:0; max-height:46vh; overflow:auto; }
@@ -207,7 +208,7 @@
           <input id="reSearch" type="search" enterkeyhint="search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Tracking number or marketplace">
           <button type="button" id="reClear" hidden>Clear</button>
         </div>
-        <div class="refirms" id="reFirms" role="group" aria-label="Show parcels of this firm"></div>
+        <div class="refirms" id="reFirms"><label for="reFirm">Firm</label><select id="reFirm" aria-label="Filter the list by firm"></select></div>
         <div class="reshown" id="reShown" aria-live="polite"></div>
       </div>
       <div class="redl" id="reDl" hidden>
@@ -634,8 +635,7 @@
     $('reFilter').hidden = !on;
     if (!re.loaded && !re.loading) { re.q = ''; re.firm = ''; $('reSearch').value = ''; }   // locked or not loaded yet: start clean
     if (!on) return;
-    var box = $('reFirms'), w = reWords(), counts = {}, names = [], all = 0;
-    var act = document.activeElement, had = act && act.parentNode === box ? act.getAttribute('data-firm') : null;
+    var sel = $('reFirm'), w = reWords(), counts = {}, names = [], all = 0;
     re.items.forEach(function (x) {
       var s = String(x.seller || ''), hit = reHit(x, w);
       if (hit) all++;
@@ -645,14 +645,15 @@
     });
     names.sort();
     if (re.firm && names.indexOf(re.firm) < 0) re.firm = '';
-    box.textContent = ''; box.hidden = names.length < 2;
-    [['', 'All firms', all]].concat(names.map(function (n) { return [n, n, counts[n]]; })).forEach(function (f) {
-      var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-firm', f[0]);
-      b.textContent = f[1] + ' (' + f[2] + ')'; b.setAttribute('aria-pressed', String(re.firm === f[0]));
-      b.addEventListener('click', function () { re.firm = f[0]; renderRe(); });
-      box.appendChild(b);
-      if (had !== null && had === f[0]) { try { b.focus({ preventScroll: true }); } catch (e) {} }
-    });
+    $('reFirms').hidden = names.length < 2;
+    // the dropdown: All firms, then each firm in the list, with how many parcels of it are shown
+    var want = [['', 'All firms (' + all + ')']].concat(names.map(function (n) { return [n, n + ' (' + counts[n] + ')']; }));
+    var same = sel.options.length === want.length;
+    for (var i = 0; same && i < want.length; i++) if (sel.options[i].value !== want[i][0]) same = false;
+    if (!same) { sel.textContent = ''; want.forEach(function (f) { var o = document.createElement('option'); o.value = f[0]; sel.appendChild(o); }); }
+    want.forEach(function (f, i) { if (sel.options[i].textContent !== f[1]) sel.options[i].textContent = f[1]; });   // only the numbers change while it is open
+    if (sel.value !== re.firm) sel.value = re.firm;
+    sel.className = re.firm ? 'on' : '';
     $('reClear').hidden = !reFilterOn();
     $('reShown').textContent = reFilterOn() ? 'Showing ' + reShownItems().length + ' of ' + re.items.length : '';
   }
@@ -1199,6 +1200,7 @@
     re.q = this.value; clearTimeout(reTimer); reTimer = setTimeout(renderRe, 120);
   });
   $('reSearch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(reTimer); renderRe(); this.blur(); } });
+  $('reFirm').addEventListener('change', function () { re.firm = this.value; renderRe(); });
   $('reClear').addEventListener('click', function () { re.q = ''; re.firm = ''; $('reSearch').value = ''; clearTimeout(reTimer); renderRe(); });
   $('fetchBtn').addEventListener('click', fetchLabels);
   $('dlPri').addEventListener('click', function () { downloadLabels(reSorted().filter(function (x) { return x.priority; }), dlName('priority')); });
