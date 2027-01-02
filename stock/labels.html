@@ -98,8 +98,8 @@
   .label .contents { font-weight:600; line-height:1.15; }
   .label .single, .label .bundle { display:inline-block; font-weight:800; white-space:nowrap; background:#000; color:#fff; letter-spacing:.06em;
                    -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-  .label .bundle { align-self:flex-start; }
-  .label.tall .bundle { align-self:center; }
+  .label .bundle { display:table; }                                   /* a box of its own, as wide as its words: it does not ride on a text line */
+  .label.tall .bundle { margin-left:auto; margin-right:auto; }
   .label .pk { font-weight:700; white-space:nowrap; font-family:"Courier New",Courier,monospace; }
   .label.tall { flex-direction:column; align-items:center; }
   .label.tall .txt { width:100%; text-align:center; align-items:center; }
@@ -113,7 +113,12 @@
     #sheet { display:block; margin:0; gap:0; max-width:none; overflow:visible; }
     .label { border:0; page-break-after:always; break-after:page; }
     .label:last-child { page-break-after:auto; break-after:auto; }
+    /* a roll with two stickers side by side: one row of two is one page */
+    #sheet .pair { padding-left:var(--left, 0); page-break-after:always; break-after:page; break-inside:avoid; }
+    #sheet .pair:last-child { page-break-after:auto; break-after:auto; }
+    #sheet .pair .label { page-break-after:auto; break-after:auto; }
   }
+  #sheet .pair { display:flex; flex:none; }
 </style>
 <link rel="stylesheet" href="/ui.css">
 </head>
@@ -184,12 +189,19 @@
     <div class="grid">
       <label class="f"><span>Sticker size</span><select id="sizeSel"></select></label>
     </div>
+    <div id="adjWrap" hidden>
+      <div class="grid" style="margin-top:12px">
+        <label class="f"><span>Gap between the two stickers (mm)</span><input type="number" id="gapMm" min="0" max="10" step="0.5" inputmode="decimal"></label>
+        <label class="f"><span>Edge of the roll before the first sticker (mm)</span><input type="number" id="leftMm" min="0" max="10" step="0.5" inputmode="decimal"></label>
+      </div>
+      <p class="hint">Measure these two on your roll with a scale. If the print sits too far left or right, change a number by 0.5 and print one row again.</p>
+    </div>
     <div class="actions">
       <button type="button" class="btn" id="printBtn" disabled>Print labels</button>
       <button type="button" class="btn light" id="clearBtn" disabled>Clear</button>
       <span class="sum" id="batchList"></span>
     </div>
-    <p class="hint">In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.</p>
+    <p class="hint" id="printHint">In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.</p>
     <div id="sheet"></div>
   </section>
 
@@ -210,9 +222,12 @@
 (function () {
   'use strict';
   var S = window.Stock, LS = S.LS;
-  var K = { size: 'stock.label.size', loc: 'stock.label.loc' };
+  var K = { size: 'stock.label.size', loc: 'stock.label.loc', gap: 'stock.label.gap', left: 'stock.label.left' };
+  // across: 2 = a roll with two stickers side by side; one printed page is one row of two
   var SIZES = [ { id: '100x50', w: 100, h: 50, name: '100 x 50 mm (wide)' }, { id: '50x100', w: 50, h: 100, name: '50 x 100 mm (tall)' },
-                { id: '75x50', w: 75, h: 50, name: '75 x 50 mm' }, { id: '50x25', w: 50, h: 25, name: '50 x 25 mm' } ];
+                { id: '75x50', w: 75, h: 50, name: '75 x 50 mm' }, { id: '50x25', w: 50, h: 25, name: '50 x 25 mm' },
+                { id: '50x35-2', w: 50, h: 35, across: 2, name: '50 x 35 mm, two side by side (100 mm roll)' },
+                { id: '50x38-2', w: 50, h: 38, across: 2, name: '50 x 38 mm, two side by side (100 mm roll)' } ];
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
@@ -417,14 +432,15 @@
   // Printed on the sticker: brand logo, collection, design code, colour, what is in the packet, and SINGLE for single size only.
   // No range prefix (PDC, QPDC, DPDC) and no other size. Buy date and supplier are only inside the code.
   function labelNode(batch, packet, sz) {
-    var tall = sz.h > sz.w, u = (tall ? sz.w : sz.h) / 50;           // everything scales from a 50 mm side
-    var pad = 3 * u, qrSide = tall ? sz.w - 2 * pad : sz.h - 2 * pad;
+    var tall = sz.h > sz.w, compact = !tall && sz.w <= 60 && sz.w / sz.h < 1.7;     // compact: a small, nearly square sticker such as 50 x 35
+    var u = compact ? sz.w / 84 : (tall ? sz.w : sz.h) / 50;         // everything scales from a 50 mm side
+    var pad = 3 * u, qrSide = tall ? sz.w - 2 * pad : compact ? Math.min(sz.h - 2 * pad, sz.w * 0.44) : sz.h - 2 * pad;   // compact: the code keeps 44% of the width, the words get the rest
     var textW = tall ? sz.w - 2 * pad : sz.w - qrSide - 3 * pad;
     var lc = S.labelCode(batch.sku), bundle = batch.pack === 'bundle';
     var each = bundle ? ((batch.eachOf && batch.eachOf[packet]) || batch.each) : 1;      // bundles of one lot can hold different pieces after a take
     var box = el('div', 'label' + (tall ? ' tall' : ''));
     box.style.width = mm(sz.w); box.style.height = mm(sz.h); box.style.padding = mm(pad); box.style.gap = mm(pad);
-    var q = el('div', 'qr'); q.style.width = mm(qrSide); q.style.height = mm(qrSide);
+    var q = el('div', 'qr'); q.style.width = mm(qrSide); q.style.height = mm(qrSide); if (compact) q.style.alignSelf = 'center';
     q.innerHTML = qrSvg(bundle
       ? S.encodeBundle({ bundle: packet, qty: each, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate })
       : S.encode({ packet: packet, sku: batch.sku, colour: batch.colour, collection: batch.collection, supplier: batch.supplier, buyDate: batch.buyDate }));
@@ -433,7 +449,7 @@
     // brand logo (black and white version, 837 x 149), then the collection name
     var top = el('div');
     var logo = el('img', 'logo'); logo.src = LOGO; logo.alt = 'CLOTHOLOGY';
-    var logoW = Math.min((bundle ? 34 : 40) * u, textW); logo.style.width = mm(logoW); logo.style.height = mm(logoW * 149 / 837);
+    var logoW = Math.min((bundle ? 34 : compact ? 36 : 40) * u, textW);   /* compact: a little short of the edge */ logo.style.width = mm(logoW); logo.style.height = mm(logoW * 149 / 837);
     top.appendChild(logo);
     if (batch.collection) {
       var name = batch.collection, two = name.length > 24;             // a long name goes on two lines
@@ -476,12 +492,29 @@
     box.appendChild(q); box.appendChild(t);
     return box;
   }
+  // gap and edge of a two-across roll, as the team measured them; kept on this phone or computer
+  function adjust() {
+    var num = function (id, key, dflt) { var v = parseFloat($(id).value); if (!(v >= 0 && v <= 10)) { v = parseFloat(S.get(key)); if (!(v >= 0 && v <= 10)) v = dflt; } return v; };
+    return { gap: num('gapMm', K.gap, 3), left: num('leftMm', K.left, 2) };
+  }
   function drawLabels() {
-    var sz = sizeNow(), sheet = $('sheet'), count = 0;
-    $('pageStyle').textContent = '@page { size: ' + sz.w + 'mm ' + sz.h + 'mm; margin: 0; }';
+    var sz = sizeNow(), sheet = $('sheet'), count = 0, across = sz.across || 1, adj = adjust();
+    var pageW = across > 1 ? Math.round((2 * adj.left + across * sz.w + (across - 1) * adj.gap) * 10) / 10 : sz.w;
+    $('pageStyle').textContent = '@page { size: ' + pageW + 'mm ' + sz.h + 'mm; margin: 0; }';
+    $('adjWrap').hidden = across < 2;
+    $('printHint').textContent = across > 1
+      ? 'In the print window choose the label printer, paper size ' + pageW + ' x ' + sz.h + ' mm (the full width of the roll), margins None, scale 100. One row of two stickers is one page.'
+      : 'In the print window choose the label printer, paper size the same as the sticker, margins None, scale 100. One sticker is one page.';
     sheet.textContent = '';
-    var frag = document.createDocumentFragment();
-    state.made.forEach(function (b) { b.packets.forEach(function (p) { frag.appendChild(labelNode(b, p, sz)); count++; }); });
+    var frag = document.createDocumentFragment(), nodes = [];
+    state.made.forEach(function (b) { b.packets.forEach(function (p) { nodes.push(labelNode(b, p, sz)); count++; }); });
+    if (across > 1) {
+      for (var i = 0; i < nodes.length; i += across) {
+        var pair = el('div', 'pair'); pair.style.gap = mm(adj.gap); pair.style.setProperty('--left', mm(adj.left));
+        nodes.slice(i, i + across).forEach(function (n) { pair.appendChild(n); });
+        frag.appendChild(pair);
+      }
+    } else nodes.forEach(function (n) { frag.appendChild(n); });
     sheet.appendChild(frag);
     $('printCount').textContent = count ? count + ' labels' : '';
     $('printBtn').disabled = !count; $('clearBtn').disabled = !count;
@@ -530,6 +563,9 @@
   });
   $('clearBtn').addEventListener('click', function () { state.made = []; drawLabels(); note('makeMsg', '', ''); });
   $('sizeSel').addEventListener('change', function () { S.set(K.size, this.value); drawLabels(); });
+  [['gapMm', K.gap], ['leftMm', K.left]].forEach(function (x) {
+    $(x[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v >= 0 && v <= 10) S.set(x[1], String(v)); else this.value = ''; var a = adjust(); $('gapMm').value = a.gap; $('leftMm').value = a.left; drawLabels(); });
+  });
   $('reBtn').addEventListener('click', function () { reprint(); });
   $('reBatch').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); reprint(); } });
   function refreshWho() { $('whoBtn').textContent = S.get(LS.name) || 'Set name'; }
@@ -541,6 +577,7 @@
   // ---------- start
   SIZES.forEach(function (s) { $('sizeSel').appendChild(new Option(s.name, s.id)); });
   $('sizeSel').value = S.get(K.size) || '100x50'; if (!$('sizeSel').value) $('sizeSel').selectedIndex = 0;
+  (function () { var a = adjust(); $('gapMm').value = a.gap; $('leftMm').value = a.left; })();
   $('buyDate').value = today();
   refreshWho(); fillLists(); setType('Purchase'); drawLines(); drawLabels();
   if (!S.apiUrl()) banner('This page is not linked to the Google Sheet yet, so labels cannot be made.');
